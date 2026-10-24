@@ -12,6 +12,8 @@ price_cache.json
 price_cache.tmp
 watch_state.json
 watch_state.tmp
+.wm_rate
+.wm_rate.lock
 wikimasters_*.csv
 *.bak
 

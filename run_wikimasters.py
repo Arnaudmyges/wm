@@ -75,7 +75,9 @@ def main():
     ap.add_argument("--dry-run", action="store_true", help="simulation : aucun tag modifié")
     ap.add_argument("--only", choices=["discard", "tiers", "no-sales"], help="ne lance qu'une des étapes")
     ap.add_argument("--create-tags", action="store_true", help="crée les tags manquants dans le jeu")
-    ap.add_argument("--cache-ttl", type=float, default=24, help="validité des prix en cache, en heures (défaut 24)")
+    # 48 h : à 5 requêtes par minute, le discard d'une grosse collection dure plus de 24 h,
+    # et les paliers et « jamais vendu » relisent ses prix en cache
+    ap.add_argument("--cache-ttl", type=float, default=48, help="validité des prix en cache, en heures (défaut 48)")
     ap.add_argument("--notify", action="store_true", help="prévient sur ntfy / Discord à la fin du passage")
     args = ap.parse_args()
     load_env(BASE_DIR / ".env")

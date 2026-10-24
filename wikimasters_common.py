@@ -29,8 +29,12 @@ SITE = "https://www.wiki-masters.com"
 PAGE_SIZE = 50
 USER_AGENT = "wikimasters-tools/1.0"
 CACHE_TTL = 24 * 3600  # secondes
-# arrêt propre avant expiration du token : couvre les ~3 requêtes (2 s + 20 s de timeout) possibles entre deux vérifications
-TOKEN_MARGIN = 90  # secondes
+# plafond d'appels au site et à Supabase, tous scripts confondus (partagé via DATA_DIR)
+MAX_CALLS_PER_MIN = 5
+RATE_FILE = ".wm_rate"  # date du dernier créneau réservé
+# arrêt propre avant expiration du token : couvre les ~3 requêtes possibles entre deux vérifications,
+# chacune avec attente de son créneau (jusqu'à 24 s si deux scripts tournent) et 20 s de timeout
+TOKEN_MARGIN = 180  # secondes
 # avec --auto-refresh : renouvellement du token quand il reste moins de 5 min
 REFRESH_MARGIN = 300  # secondes
 SESSION_FILE = ".wm_session.json"  # session renouvelée, prioritaire sur le cookie de .env si plus récente
@@ -69,6 +73,27 @@ def file_lock(path: Path):
                 yield
             finally:
                 fcntl.flock(f, fcntl.LOCK_UN)
+
+
+def rate_limit(min_interval=0.0):
+    """Attend son tour avant un appel : au plus MAX_CALLS_PER_MIN par minute, tous scripts confondus.
+
+    Chaque appel réserve le créneau suivant (dernier créneau + intervalle) dans un fichier partagé,
+    puis attend ce créneau : deux scripts lancés en même temps se partagent le même plafond.
+    """
+    interval = max(60 / MAX_CALLS_PER_MIN + 0.1, min_interval)  # +0,1 s : jamais 11 appels dans 60 s pile
+    with file_lock(DATA_DIR / f"{RATE_FILE}.lock"):
+        path = DATA_DIR / RATE_FILE
+        try:
+            last = float(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            last = 0.0
+        now = time.time()
+        slot = max(now, last + interval) if last <= now + 3600 else now  # date future absurde : ignorée
+        path.write_text(f"{slot:.3f}", encoding="utf-8")
+    wait = slot - time.time()
+    if wait > 0:
+        time.sleep(wait)
 
 
 def write_csv(rows, prefix):
@@ -203,6 +228,7 @@ class Auth:
             return self._refresh_locked()
 
     def _refresh_locked(self):
+        rate_limit()
         try:
             r = requests.post(
                 f"{self.supabase_url}/auth/v1/token", params={"grant_type": "refresh_token"},
@@ -302,6 +328,11 @@ class WikiMasters:
         return ok
 
     def _check(self, r: requests.Response) -> requests.Response:
+        if r.status_code == 403 and "automation_limit" in r.text:
+            # blocage anti-automatisation du site, pas un problème de cookie : surtout ne pas insister
+            sys.exit(f"403 automation_limit sur {r.request.method} {r.url}\n"
+                     f"Le site a bloqué les requêtes automatisées : {r.text[:200]!r}\n"
+                     f"Arrêt. Ne relance pas tout de suite.")
         if r.status_code in (401, 403):
             # URL et corps de réponse seulement : aucun en-tête (cookie, apikey, token) n'est affiché
             sys.exit(f"{r.status_code} sur {r.request.method} {r.url}\n"
@@ -313,7 +344,7 @@ class WikiMasters:
         return r
 
     def _get_site(self, path, params=None):
-        time.sleep(self.delay)
+        rate_limit(self.delay)
         try:
             resp = self.site.get(f"{SITE}{path}", params=params, timeout=20)
         except (requests.Timeout, requests.ConnectionError) as e:
@@ -382,7 +413,7 @@ class WikiMasters:
 
     def _supa_call(self, method, table, what, **kw):
         """Requête REST Supabase ; une panne réseau à ce stade arrête le script proprement."""
-        time.sleep(self.delay)
+        rate_limit(self.delay)
         try:
             resp = self.supa.request(method, f"{self.supabase_url}/rest/v1/{table}", timeout=20, **kw)
         except (requests.Timeout, requests.ConnectionError) as e:
@@ -413,7 +444,7 @@ class WikiMasters:
         return tag["id"]
 
     def add_tag(self, user_card_id, tag_id):
-        time.sleep(self.delay)
+        rate_limit(self.delay)
         try:
             resp = self.supa.post(
                 f"{self.supabase_url}/rest/v1/user_card_tags",
@@ -431,7 +462,7 @@ class WikiMasters:
         return False, f"{r.status_code} {r.text[:200]}"
 
     def remove_tag(self, user_card_id, tag_id):
-        time.sleep(self.delay)
+        rate_limit(self.delay)
         try:
             resp = self.supa.delete(
                 f"{self.supabase_url}/rest/v1/user_card_tags",
@@ -524,7 +555,8 @@ def add_common_args(ap):
     ap.add_argument("--apply", action="store_true", help="modifie réellement les tags (sinon dry-run)")
     ap.add_argument("--limit", type=int, default=0, help="nombre max de cartes modifiées (0 = illimité)")
     ap.add_argument("--create-tags", action="store_true", help="crée les tags manquants dans le jeu")
-    ap.add_argument("--delay", type=float, default=2.0, help="pause entre requêtes en secondes (défaut 2)")
+    ap.add_argument("--delay", type=float, default=2.0, help="pause minimale entre requêtes en secondes (défaut 2) ; de toute façon, "
+                         f"{MAX_CALLS_PER_MIN} requêtes par minute au plus, tous scripts confondus")
     ap.add_argument("--cache-ttl", type=float, default=CACHE_TTL / 3600,
                     help="durée de validité des prix en cache, en heures (défaut 24)")
     ap.add_argument("--auto-refresh", action="store_true",

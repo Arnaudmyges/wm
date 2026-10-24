@@ -8,10 +8,11 @@ Scripts qui posent des tags sur les cartes de ta collection [WikiMasters](https:
 
 Ils ne font que poser et retirer ces tags. Ils ne vendent, ne recyclent et n'échangent jamais rien : c'est toi qui décides ensuite dans le jeu, en filtrant par tag.
 
-> Projet perso, non officiel, sans lien avec WikiMasters. Il utilise ton compte avec ton propre cookie de connexion : à toi de voir si ça te convient. Les requêtes sont espacées de 2 s pour ne pas charger le site.
+> Projet perso, non officiel, sans lien avec WikiMasters. Il utilise ton compte avec ton propre cookie de connexion : à toi de voir si ça te convient. Les scripts font **au plus 5 requêtes par minute, tous scripts confondus**, pour ne pas charger le site.
 
 ## Ce qui est protégé
 
+- **5 requêtes par minute au plus**, tous scripts confondus : chaque appel au site ou à Supabase attend son créneau, partagé via le fichier `.wm_rate` du dossier de données. Le passage complet et la surveillance lancés en même temps restent sous ce plafond. Ça ne vaut que sur une même machine : ne lance pas les scripts depuis deux ordinateurs à la fois.
 - **Simulation par défaut** : sans `--apply`, rien n'est modifié, tu obtiens juste un rapport CSV dans `exports/`.
 - Jamais de `discard` sur les **favoris**, les **shiny** ni les cartes **en cours d'échange**.
 - Les cartes **sans aucune vente** ne sont jamais taguées `discard` : elles reçoivent `jamais vendu` à la place.
@@ -104,12 +105,12 @@ Options utiles :
 | `--rarities R` | raretés traitées (défaut `C,PC,R`) |
 | `--threshold 5` | `discard` si le prix moyen est inférieur ou égal à 5 (défaut 14, donc moins de 15) |
 | `--only discard` / `tiers` / `no-sales` | une seule des étapes |
-| `--cache-ttl 48` | réutilise les prix de moins de 48 h au lieu de 24 h |
+| `--cache-ttl 72` | réutilise les prix de moins de 72 h au lieu de 48 h |
 | `--create-tags` | crée les tags manquants |
 
 ### Durée
 
-Le premier passage demande le prix de chaque carte au site, à environ 500 cartes par heure : compte quelques heures pour une grosse collection. Les prix sont gardés 24 h dans `price_cache.json`, donc un nouveau passage le même jour va beaucoup plus vite.
+Le premier passage demande le prix de chaque carte au site, à 5 requêtes par minute au plus, soit moins de 300 cartes par heure : compte une journée pour une grosse collection. Les prix sont gardés 48 h dans `price_cache.json` (24 h pour les scripts lancés seuls), donc un nouveau passage peu après va beaucoup plus vite.
 
 Tu peux arrêter à tout moment avec `Ctrl+C` : tout ce qui a été fait reste fait, et le passage suivant reprend avec les prix déjà en cache.
 
@@ -149,7 +150,7 @@ python wikimasters_watch.py                                   # simulation, cart
 python wikimasters_watch.py --apply --auto-refresh --notify   # vrai passage, avec résumé envoyé
 ```
 
-Les prix bougent : un passage complet régulier (`run_wikimasters.py`) reste utile pour mettre à jour les paliers et retirer `jamais vendu` des cartes vendues depuis. Compte environ 14 h pour 7000 cartes.
+Les prix bougent : un passage complet régulier (`run_wikimasters.py`) reste utile pour mettre à jour les paliers et retirer `jamais vendu` des cartes vendues depuis. Compte environ 25 h pour 7000 cartes, un peu plus si la surveillance tourne en même temps : les deux se partagent les 5 requêtes par minute.
 
 ### Notifications
 
@@ -195,7 +196,7 @@ Chaque passage écrit un CSV dans `exports/` (séparateur `;`, s'ouvre dans Exce
 | `WM_COOKIE et SUPABASE_APIKEY doivent être définis` | `.env` manquant ou vide : voir [Configuration](#configuration). |
 | `401` / `403`, ou `renouvellement refusé` | Session expirée ou coupée : refais les étapes 1, 2 et 4 de la configuration. |
 | `Tag '…' introuvable` | Relance avec `--create-tags`, ou crée le tag dans le jeu. |
-| `429 … trop de requêtes` | Le site limite : attends un peu, ou augmente `--delay`. |
+| `429 … trop de requêtes` | Le site limite : attends un peu, ou augmente `--delay` (pause minimale entre deux requêtes d'un script). |
 | `Erreurs serveur ou réseau … arrêt propre` | Site saturé ou connexion coupée : relance plus tard, le travail déjà fait est gardé. |
 
 ## Fichiers
@@ -210,7 +211,7 @@ Chaque passage écrit un CSV dans `exports/` (séparateur `;`, s'ouvre dans Exce
 | `deploy/` | unités systemd pour un serveur |
 | `wikimasters_common.py` | code partagé : connexion, cache des prix, appels au site |
 | `.env` | ta configuration (secrète, non versionnée) |
-| `.wm_session.json`, `price_cache.json`, `watch_state.json`, `exports/` | créés par les scripts, non versionnés |
+| `.wm_session.json`, `.wm_rate`, `price_cache.json`, `watch_state.json`, `exports/` | créés par les scripts, non versionnés |
 
 ## Licence
 
