@@ -297,6 +297,10 @@ class ServerError(Exception):
     """Erreur 5xx, 404 ou réseau : la carte est notée en erreur, sans nouvel essai."""
 
 
+class NotFound(ServerError):
+    """404 : la ressource n'existe pas (ex. carte absente du marché), inutile de réessayer."""
+
+
 class WikiMasters:
     def __init__(self, auth: Auth, delay):
         self.auth, self.delay = auth, delay
@@ -350,7 +354,9 @@ class WikiMasters:
         except (requests.Timeout, requests.ConnectionError) as e:
             raise ServerError(f"{type(e).__name__} sur {SITE}{path}") from e
         r = self._check(resp)
-        if r.status_code >= 500 or r.status_code == 404:
+        if r.status_code == 404:
+            raise NotFound(f"404 sur {r.url}")
+        if r.status_code >= 500:
             raise ServerError(f"{r.status_code} sur {r.url}")
         r.raise_for_status()
         return r.json()

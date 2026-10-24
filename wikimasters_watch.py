@@ -24,7 +24,7 @@ import json
 import sys
 from datetime import datetime, timedelta, timezone
 
-from wikimasters_common import (DATA_DIR, ServerError, add_common_args, connect, has_tag, notify)
+from wikimasters_common import (DATA_DIR, NotFound, ServerError, add_common_args, connect, has_tag, notify)
 from wikimasters_tiers import COLORS, DEFAULT_TIERS
 
 STATE_FILE = DATA_DIR / "watch_state.json"
@@ -82,6 +82,13 @@ def run(args):
         item = {"tags": tags.get(uc_id, [])}
         try:
             price = (wm.sales_summary(card_id).get(r_code) or {}).get("average")
+        except NotFound as e:
+            # carte absente du marché : un 404 se répéterait à chaque passage, on passe à la suivante
+            # sans figer la date, sinon toutes les cartes suivantes seraient retraitées chaque heure
+            print(f"[skip ] {r_code:<3}    ?     {name}  (absente du marché : {e})")
+            if errors == 0:
+                new_since = c["obtained_at"]
+            continue
         except ServerError as e:
             # date figée avant cette carte : elle et les suivantes seront reprises
             print(f"[error] {r_code:<3}    ?     {name}  (erreur prix : {e})")
