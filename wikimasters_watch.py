@@ -2,9 +2,11 @@
 """
 WikiMasters : traite les cartes obtenues depuis le dernier passage (packs,
 récompenses...). Chacune reçoit, selon son prix moyen du marché :
-  - "discard" si prix <= seuil (jamais sur favoris, shiny, échanges en cours) ;
-  - son palier de prix ("75+" ... "9600+") ;
-  - "jamais vendu" si elle n'a encore aucune vente.
+  - "Tri · discard" si prix <= seuil (jamais sur favoris, shiny, échanges en cours) ;
+  - son palier de prix ("Prix 0075+" ... "Prix 4800+") ;
+  - "Tri · jamais vendu" si elle n'a encore aucune vente.
+Un seul tag par carte (GUERRE excepté) : ces tags se remplacent entre eux, et une carte déjà dans un
+autre tag (thème, tag perso) n'est pas touchée.
 Un résumé est envoyé sur ntfy et/ou Discord (voir README.md).
 
 Fait pour tourner régulièrement (timer systemd, cron) : la date de la dernière
@@ -24,8 +26,9 @@ import json
 import sys
 from datetime import datetime, timedelta, timezone
 
-from wikimasters_common import (DATA_DIR, NotFound, ServerError, add_common_args, connect, has_tag, notify)
-from wikimasters_tiers import COLORS, DEFAULT_TIERS
+from wikimasters_common import (COLOR_DISCARD, COLOR_NO_SALES, DATA_DIR, DEFAULT_TIERS, TAG_DISCARD, TAG_GUERRE,
+                                TAG_NO_SALES, TIER_COLORS, NotFound, ServerError, add_common_args, connect,
+                                exclusivity, has_tag, notify, tier_tag_name)
 
 STATE_FILE = DATA_DIR / "watch_state.json"
 
@@ -52,12 +55,17 @@ def run(args):
     rarities = [r.strip() for r in args.rarities.split(",") if r.strip()]
 
     wm = connect(args.delay, args.auto_refresh)
-    discard_tag = (args.discard_tag, wm.tag_id(args.discard_tag, create=args.create_tags, color="#9ca3af"))
-    no_sales_tag = (args.no_sales_tag, wm.tag_id(args.no_sales_tag, create=args.create_tags, color="#f472b6"))
+    discard_tag = (args.discard_tag, wm.tag_id(args.discard_tag, create=args.create_tags, color=COLOR_DISCARD))
+    no_sales_tag = (args.no_sales_tag, wm.tag_id(args.no_sales_tag, create=args.create_tags, color=COLOR_NO_SALES))
     tier_tags = {}
     for rank, t in enumerate(sorted(tiers)):
-        name = f"{t:g}+"
-        tier_tags[t] = (name, wm.tag_id(name, create=args.create_tags, color=COLORS[rank % len(COLORS)]))
+        name = tier_tag_name(t)
+        tier_tags[t] = (name, wm.tag_id(name, create=args.create_tags, color=TIER_COLORS[rank % len(TIER_COLORS)]))
+
+    # tags que le script peut remplacer (Tri et paliers) ; GUERRE est le seul à pouvoir se superposer
+    managed = {discard_tag[1], no_sales_tag[1], *(i for _n, i in tier_tags.values())}
+    guerre = wm.find_tag_id(TAG_GUERRE)
+    free = {guerre} if guerre else set()
 
     since = load_since(args)
     cards = wm.new_cards(since, rarities)
@@ -98,36 +106,39 @@ def run(args):
                 break
             continue
 
-        # (tag à poser, tags de palier périmés à retirer, libellé)
-        action = None
+        # le tag voulu (un seul par carte : Tri ou palier) et son libellé
+        wanted, wanted_label = None, ""
         if price is None:
-            if not has_tag(item, no_sales_tag[1], no_sales_tag[0]):
-                action = (no_sales_tag, [], "jamais vendu")
+            wanted, wanted_label = no_sales_tag, "jamais vendu"
         elif args.max_price and price > args.max_price:
             pass  # moyenne aberrante : ni palier ni discard
         elif price <= args.threshold:
             protected = c.get("starred") or (c.get("is_shiny") and not args.include_shiny) \
                 or uc_id in pending or card_id in pending
-            if not protected and not has_tag(item, discard_tag[1], discard_tag[0]):
-                action = (discard_tag, [], "discard")
+            if not protected:
+                wanted, wanted_label = discard_tag, "discard"
         else:
             tier = next((t for t in tiers if price >= t), None)
             if tier is not None:
-                stale = [nt for t, nt in tier_tags.items() if t != tier and has_tag(item, nt[1], nt[0])]
-                tag = tier_tags[tier]
-                if stale or not has_tag(item, tag[1], tag[0]):
-                    action = (tag, stale, tag[0])
-        if price is not None and has_tag(item, no_sales_tag[1], no_sales_tag[0]):
-            # carte vendue depuis : le tag "jamais vendu" n'a plus lieu d'être
-            action = action or (None, [], "vendue")
-            action[1].append(no_sales_tag)
+                wanted, wanted_label = tier_tags[tier], tier_tags[tier][0]
 
-        label = action[2] if action else "rien"
+        # (tag à poser, ids de tags gérés à retirer, libellé) ; rien si la carte est déjà dans un autre tag
+        action, blocked = None, []
+        if wanted:
+            add, to_remove, blocked = exclusivity(item, wanted[1], managed, free)
+            if not blocked and (add or to_remove):
+                action = (wanted if add else None, to_remove, wanted_label)
+        elif price is not None and has_tag(item, no_sales_tag[1], no_sales_tag[0]):
+            # carte vendue depuis, sans palier ni discard à poser : "jamais vendu" n'a plus lieu d'être
+            action = (None, [no_sales_tag[1]], "vendue")
+
+        label = action[2] if action else ("déjà classée : " + ", ".join(wm.tag_label(b) for b in blocked)
+                                          if blocked else "rien")
         if action and args.apply:
             tag, to_remove = action[0], action[1]
             try:
                 ok, err = wm.add_tag(uc_id, tag[1]) if tag else (True, "")
-                for _n, tid in to_remove if ok else []:
+                for tid in to_remove if ok else []:
                     ok, err = wm.remove_tag(uc_id, tid)
                     if not ok:
                         break
@@ -173,18 +184,19 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--rarities", default="C,PC,R", help="raretés traitées (défaut C,PC,R)")
     ap.add_argument("--threshold", type=float, default=14, help="discard si prix moyen <= seuil (défaut 14)")
-    ap.add_argument("--tiers", default=DEFAULT_TIERS, help="paliers de prix (défaut 75 puis x2 jusqu'à 9600)")
+    ap.add_argument("--tiers", default=DEFAULT_TIERS, help="paliers de prix (défaut 75,150,300,600,2400,4800)")
     ap.add_argument("--max-price", type=float, default=10000,
                     help="au-delà, prix jugé aberrant : aucun tag de prix (défaut 10000, 0 = pas de plafond)")
-    ap.add_argument("--discard-tag", default="discard", help="nom du tag discard")
-    ap.add_argument("--no-sales-tag", default="jamais vendu", help="nom du tag des cartes sans vente")
+    ap.add_argument("--discard-tag", default=TAG_DISCARD, help=f"nom du tag discard (défaut '{TAG_DISCARD}')")
+    ap.add_argument("--no-sales-tag", default=TAG_NO_SALES,
+                    help=f"nom du tag des cartes sans vente (défaut '{TAG_NO_SALES}')")
     ap.add_argument("--include-shiny", action="store_true", help="ne protège pas les shiny du discard")
     ap.add_argument("--since", help="traite les cartes obtenues après cette date ISO 8601 (sans toucher à l'état)")
     ap.add_argument("--first-lookback", type=float, default=24,
                     help="sans état précédent, remonte ce nombre d'heures (défaut 24)")
     ap.add_argument("--notify", action="store_true", help="envoie le résumé sur ntfy / Discord")
-    ap.add_argument("--notify-high", type=float, default=1200,
-                    help="priorité haute ntfy si une carte atteint ce palier (défaut 1200)")
+    ap.add_argument("--notify-high", type=float, default=2400,
+                    help="priorité haute ntfy si une carte atteint ce palier (défaut 2400)")
     add_common_args(ap)
     args = ap.parse_args()
     try:

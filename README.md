@@ -2,9 +2,9 @@
 
 Scripts qui posent des tags sur les cartes de ta collection [WikiMasters](https://www.wiki-masters.com) selon leur prix moyen sur le marché :
 
-- **`discard`** sur les cartes qui ne valent presque rien (par défaut : moins de 15), pour les recycler ;
-- **paliers de prix** `75+`, `150+`, `300+`, `600+`, `1200+`, `2400+`, `4800+`, `9600+` sur les cartes qui valent cher. Une carte ne garde que son palier le plus haut : quand elle change de palier, l'ancien tag est retiré ;
-- **`jamais vendu`** sur les cartes qui n'ont encore aucune vente sur le marché. Le tag est retiré dès que la carte se vend.
+- **`Tri · discard`** sur les cartes qui ne valent presque rien (par défaut : moins de 15), pour les recycler ;
+- **paliers de prix** `Prix 0075+`, `Prix 0150+`, `Prix 0300+`, `Prix 0600+`, `Prix 2400+`, `Prix 4800+` sur les cartes qui valent cher. Une carte ne garde que son palier le plus haut : quand elle change de palier, l'ancien tag est retiré ;
+- **`Tri · jamais vendu`** sur les cartes qui n'ont encore aucune vente sur le marché. Le tag est retiré dès que la carte se vend.
 
 Ils ne font que poser et retirer ces tags. Ils ne vendent, ne recyclent et n'échangent jamais rien : c'est toi qui décides ensuite dans le jeu, en filtrant par tag.
 
@@ -14,8 +14,8 @@ Ils ne font que poser et retirer ces tags. Ils ne vendent, ne recyclent et n'éc
 
 - **5 requêtes par minute au plus**, tous scripts confondus : chaque appel au site ou à Supabase attend son créneau, partagé via le fichier `.wm_rate` du dossier de données. Le passage complet et la surveillance lancés en même temps restent sous ce plafond. Ça ne vaut que sur une même machine : ne lance pas les scripts depuis deux ordinateurs à la fois.
 - **Simulation par défaut** : sans `--apply`, rien n'est modifié, tu obtiens juste un rapport CSV dans `exports/`.
-- Jamais de `discard` sur les **favoris**, les **shiny** ni les cartes **en cours d'échange**.
-- Les cartes **sans aucune vente** ne sont jamais taguées `discard` : elles reçoivent `jamais vendu` à la place.
+- Jamais de `Tri · discard` sur les **favoris**, les **shiny** ni les cartes **en cours d'échange**.
+- Les cartes **sans aucune vente** ne sont jamais taguées `Tri · discard` : elles reçoivent `Tri · jamais vendu` à la place.
 - Un **prix moyen aberrant** (au-dessus de 10000, faussé par une vente bizarre) ne donne pas de palier.
 - Une **erreur serveur** n'est jamais prise pour « pas de vente » : la carte est sautée et réessayée au passage suivant. Après 3 erreurs d'affilée, le script s'arrête proprement.
 - Les autres tags de tes cartes ne sont jamais touchés.
@@ -84,7 +84,7 @@ Ensuite, le script garde lui-même sa session à jour dans `.wm_session.json`. T
 
 ### 5. Crée les tags
 
-Les tags `discard`, `75+` à `9600+` et `jamais vendu` doivent exister dans ton compte. Le plus simple : la première fois, ajoute `--create-tags` à la commande, et ils seront créés avec des couleurs déjà choisies. Tu peux aussi les créer à la main dans le jeu.
+Les tags `Tri · discard`, `Tri · jamais vendu` et les paliers `Prix 0075+`, `Prix 0150+`, `Prix 0300+`, `Prix 0600+`, `Prix 2400+`, `Prix 4800+` doivent exister dans ton compte. Le plus simple : la première fois, ajoute `--create-tags` à la commande, et ils seront créés avec des couleurs déjà choisies. Tu peux aussi les créer à la main dans le jeu.
 
 ## Utilisation
 
@@ -95,7 +95,7 @@ python run_wikimasters.py --dry-run --create-tags   # 1re fois : simulation, cr�
 python run_wikimasters.py                           # vrai passage
 ```
 
-`run_wikimasters.py` lance le `discard`, les paliers puis `jamais vendu` sur les raretés C, PC et R. Il renouvelle la connexion tout seul et empêche l'ordinateur de se mettre en veille pendant le passage.
+`run_wikimasters.py` lance le `Tri · discard`, les paliers puis `Tri · jamais vendu` sur les raretés C, PC et R. Il renouvelle la connexion tout seul et empêche l'ordinateur de se mettre en veille pendant le passage.
 
 Options utiles :
 
@@ -103,7 +103,7 @@ Options utiles :
 |---|---|
 | `--dry-run` | simulation, rien n'est modifié |
 | `--rarities R` | raretés traitées (défaut `C,PC,R`) |
-| `--threshold 5` | `discard` si le prix moyen est inférieur ou égal à 5 (défaut 14, donc moins de 15) |
+| `--threshold 5` | `Tri · discard` si le prix moyen est inférieur ou égal à 5 (défaut 14, donc moins de 15) |
 | `--only discard` / `tiers` / `no-sales` | une seule des étapes |
 | `--cache-ttl 72` | réutilise les prix de moins de 72 h au lieu de 48 h |
 | `--create-tags` | crée les tags manquants |
@@ -136,21 +136,56 @@ python wikimasters_discard.py --rarities C,PC --threshold 3 --max-cards 0
 python wikimasters_discard.py --apply --limit 1                  # vrai test sur une seule carte
 python wikimasters_tiers.py --rarities R --tiers 50,100,500      # autres paliers
 python wikimasters_tiers.py --rarities C,PC,R --cache-only       # sans redemander les prix
-python wikimasters_no_sales.py --cache-only                      # tag « jamais vendu »
+python wikimasters_no_sales.py --max-cards 0                     # tag « Tri · jamais vendu », reprend où il s'est arrêté
 ```
 
 `--help` sur chaque script liste toutes les options. Par défaut, chaque script ne demande que 50 prix au site par exécution (`--max-cards 0` pour tout faire), et s'arrête quand le jeton de connexion expire, au bout d'une heure au plus (`--auto-refresh` pour le renouveler).
 
+`wikimasters_no_sales.py` garde le résultat de chaque carte dans `no_sales_state.json` : un passage interrompu reprend la suite, une carte vendue n'est plus redemandée et une carte sans vente est revérifiée après 7 jours (`--recheck-days`). Il ne demande aucun prix pour une carte qui a déjà un autre tag, et lui retire `Tri · jamais vendu` si elle l'avait.
+
+### Tri par thème
+
+`wikimasters_themes.py` range les cartes dans tes tags de thème (`Personnalités`, `Lieux`, `Médias et fiction`, `Transports`, `Informatique`, `Savoirs`, `Jeux`) d'après la description Wikipédia de la carte. Les règles sont dans `themes.json` : ce sont des motifs sur le début de la description (« acteur américain », « ville de… », « film de… »), que tu peux modifier sans toucher au code.
+
+```bash
+python wikimasters_themes.py                       # simulation : rapport CSV et précision des règles
+python wikimasters_themes.py --apply --limit 2     # test réel sur 2 cartes
+python wikimasters_themes.py --apply --batch 100   # écriture groupée, 100 tags par requête
+```
+
+- Il ne traite par défaut que les raretés **SR, UR et L** (`--rarities` pour changer). Les C, PC et R sont à trier toi-même : ce que tu y poses à la main n'est jamais touché.
+- Il **ajoute seulement** un thème, aux cartes qui n'ont encore aucun tag. Une carte reconnue par plusieurs thèmes reçoit le premier de `themes.json`.
+- Le rapport compare les règles à tes cartes déjà classées : combien sont retrouvées, lesquelles sont ratées. À lire avant `--apply`.
+- Une carte qu'aucune règle ne reconnaît reste sans thème. Le rapport liste les débuts de description les plus fréquents sans règle : c'est la liste de ce qu'il reste à ajouter dans `themes.json`.
+- `--batch 100` envoie plusieurs tags par requête, ce qui évite des heures d'écriture. Teste-le d'abord avec `--limit 2` ; si le site refuse le lot, le script retombe sur l'écriture une par une.
+- La lecture des raretés SR, UR et L prend quelques minutes (50 cartes par page, 5 requêtes par minute).
+
+Les noms des thèmes dans `themes.json` doivent être ceux de tes tags dans le jeu (ou lance une fois avec `--create-tags`).
+
+### Un seul tag par carte
+
+Toutes les cartes ont **au plus un tag**, sauf `GUERRE` (partie Bataille) qui peut se superposer à n'importe quel autre et que les scripts ne touchent jamais. Ordre de priorité : ton tag posé à la main (thème ou autre), puis `Tri · …`, puis le thème automatique, puis `Prix …`.
+
+- Les scripts (`discard`, `tiers`, `no_sales`, `watch`, `themes`) **n'ajoutent rien** à une carte qui a déjà un autre tag.
+- Les tags `Tri` et `Prix` se remplacent entre eux (une carte qui change de prix change de palier ou de Tri). Un thème automatique remplace le palier de prix de la carte, mais pas un `Tri`.
+- `wikimasters_clean.py` applique la règle aux cartes déjà taguées : une carte avec un thème (ou un tag à toi) **et** un palier ou un `Tri` perd le palier et le `Tri`. Les cas à trancher (deux thèmes, `Tri` + palier) sont seulement listés.
+
+```bash
+python wikimasters_clean.py                        # simulation : liste les doublons, CSV dans exports/
+python wikimasters_clean.py --apply --limit 2      # test réel sur 2 cartes
+python wikimasters_clean.py --apply                # nettoyage complet (retraits groupés)
+```
+
 ## Sur un serveur : surveillance continue
 
-`wikimasters_watch.py` ne traite que les cartes obtenues depuis son dernier passage (packs, récompenses…). Chacune reçoit directement `discard`, son palier ou `jamais vendu`, avec les mêmes protections que les autres scripts. Lancé toutes les heures, il tague les nouvelles cartes peu après leur arrivée, en quelques requêtes seulement.
+`wikimasters_watch.py` ne traite que les cartes obtenues depuis son dernier passage (packs, récompenses…). Chacune reçoit directement `Tri · discard`, son palier ou `Tri · jamais vendu`, avec les mêmes protections que les autres scripts. Lancé toutes les heures, il tague les nouvelles cartes peu après leur arrivée, en quelques requêtes seulement.
 
 ```bash
 python wikimasters_watch.py                                   # simulation, cartes des dernières 24 h au 1er passage
 python wikimasters_watch.py --apply --auto-refresh --notify   # vrai passage, avec résumé envoyé
 ```
 
-Les prix bougent : un passage complet régulier (`run_wikimasters.py`) reste utile pour mettre à jour les paliers et retirer `jamais vendu` des cartes vendues depuis. Compte environ 25 h pour 7000 cartes, un peu plus si la surveillance tourne en même temps : les deux se partagent les 5 requêtes par minute.
+Les prix bougent : un passage complet régulier (`run_wikimasters.py`) reste utile pour mettre à jour les paliers et retirer `Tri · jamais vendu` des cartes vendues depuis. Compte environ 25 h pour 7000 cartes, un peu plus si la surveillance tourne en même temps : les deux se partagent les 5 requêtes par minute.
 
 ### Notifications
 
@@ -203,15 +238,18 @@ Chaque passage écrit un CSV dans `exports/` (séparateur `;`, s'ouvre dans Exce
 
 | Fichier | Rôle |
 |---|---|
-| `run_wikimasters.py` | lanceur : `discard`, paliers, `jamais vendu`, anti-veille |
-| `wikimasters_discard.py` | tag `discard` des cartes bon marché |
+| `run_wikimasters.py` | lanceur : `Tri · discard`, paliers, `Tri · jamais vendu`, anti-veille |
+| `wikimasters_discard.py` | tag `Tri · discard` des cartes bon marché |
 | `wikimasters_tiers.py` | tags de palier de prix |
-| `wikimasters_no_sales.py` | tag `jamais vendu` des cartes sans vente |
+| `wikimasters_no_sales.py` | tag `Tri · jamais vendu` des cartes sans vente |
+| `wikimasters_themes.py` | tags de thème (Personnalités, Lieux, Médias…) des cartes SR, UR, L, d'après leur description |
+| `wikimasters_clean.py` | applique « un seul tag par carte » aux cartes déjà taguées (retire palier et Tri en trop) |
+| `themes.json` | règles de classement par thème, modifiables |
 | `wikimasters_watch.py` | tags des cartes obtenues depuis le dernier passage, avec notifications |
 | `deploy/` | unités systemd pour un serveur |
 | `wikimasters_common.py` | code partagé : connexion, cache des prix, appels au site |
 | `.env` | ta configuration (secrète, non versionnée) |
-| `.wm_session.json`, `.wm_rate`, `price_cache.json`, `watch_state.json`, `exports/` | créés par les scripts, non versionnés |
+| `.wm_session.json`, `.wm_rate`, `price_cache.json`, `watch_state.json`, `no_sales_state.json`, `exports/` | créés par les scripts, non versionnés |
 
 ## Licence
 

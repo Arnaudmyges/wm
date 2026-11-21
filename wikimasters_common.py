@@ -39,6 +39,25 @@ TOKEN_MARGIN = 180  # secondes
 REFRESH_MARGIN = 300  # secondes
 SESSION_FILE = ".wm_session.json"  # session renouvelée, prioritaire sur le cookie de .env si plus récente
 COOKIE_CHUNK = 3180  # taille max d'un morceau de cookie sb-...-auth-token, comme @supabase/ssr
+RETRY_WAITS = (30, 120, 300)  # attentes (s) avant de relire une page après une erreur serveur passagère
+
+# Tags posés par les scripts : noms et couleurs à un seul endroit.
+# Le préfixe regroupe les tags dans le menu du jeu (tri alphabétique) et les zéros de tête
+# gardent les paliers dans l'ordre croissant. Renommer ici ET dans le jeu (« Gérer les étiquettes »).
+TAG_DISCARD = "Tri · discard"
+TAG_NO_SALES = "Tri · jamais vendu"
+TIER_TAG_FORMAT = "Prix {seuil:0>4}+"  # {seuil} = valeur du palier : 75 -> "Prix 0075+"
+DEFAULT_TIERS = "75,150,300,600,2400,4800"
+TAG_GUERRE = "GUERRE"  # partie Bataille du jeu : le seul tag qui peut se superposer à un autre, jamais touché
+COLOR_DISCARD = "#9ca3af"
+COLOR_NO_SALES = "#f472b6"
+# couleurs des paliers à la création (--create-tags), du plus bas au plus haut : jaune -> rouge sombre
+TIER_COLORS = ["#facc15", "#f59e0b", "#f97316", "#ef4444", "#dc2626", "#991b1b"]
+
+
+def tier_tag_name(seuil, fmt=TIER_TAG_FORMAT):
+    """Nom du tag d'un palier, ex. 75 -> 'Prix 0075+'."""
+    return fmt.format(seuil=f"{seuil:g}")
 
 
 # ---------------------------------------------------------------- système
@@ -365,14 +384,22 @@ class WikiMasters:
         """Itère sur toutes les pages de my-collection pour une rareté."""
         page = 0
         while True:
-            try:
-                data = self._get_site("/api/my-collection", {
-                    "sort": "rarity", "rarity": rarity, "page": page, "stats": 0,
-                })
-            except ServerError as e:
-                # fin d'itération propre : main() voit collection_error et s'arrête en écrivant le CSV
-                self.collection_error = str(e)
-                return
+            for wait in (*RETRY_WAITS, None):
+                try:
+                    data = self._get_site("/api/my-collection", {
+                        "sort": "rarity", "rarity": rarity, "page": page, "stats": 0,
+                    })
+                    break
+                except ServerError as e:
+                    if wait is None or isinstance(e, NotFound):
+                        # fin d'itération propre : main() voit collection_error et s'arrête en écrivant le CSV
+                        self.collection_error = str(e)
+                        return
+                    print(f"Page {page} de la collection indisponible ({e}) : nouvel essai dans {wait} s")
+                    time.sleep(wait)
+                    if not self.ensure_token():
+                        self.collection_error = "token expiré pendant l'attente"
+                        return
             items = data.get("collection") or []
             pending = set(data.get("pendingTradeCardIds") or [])
             for item in items:
@@ -396,11 +423,31 @@ class WikiMasters:
                 return cards
             offset += 1000
 
+    def owned_cards(self, rarities):
+        """Toutes les cartes possédées de ces raretés, lues par id croissant : l'ordre ne bouge pas si la
+        collection change pendant la lecture, donc ni doublon ni carte manquée."""
+        cards, last = [], None
+        while True:
+            params = {
+                "select": "id,card_id,count,starred,is_shiny,obtained_at,snapshot_rarity,snapshot_title",
+                "user_id": f"eq.{self.auth.user_id}", "snapshot_rarity": f"in.({','.join(rarities)})",
+                "count": "gt.0", "order": "id.asc", "limit": 1000,
+            }
+            if last:
+                params["id"] = f"gt.{last}"
+            page = self._supa_call("GET", "user_cards", "lisant la collection", params=params)
+            cards += page
+            if len(page) < 1000:
+                return cards
+            last = page[-1]["id"]
+
     def card_tags(self, user_card_ids):
         """{user_card_id: [{"tag_id": ...}]} pour ces cartes."""
         tags = {}
         ids = list(user_card_ids)
         for i in range(0, len(ids), 100):  # URL de taille raisonnable
+            if not self.ensure_token():
+                sys.exit("Token expiré pendant la lecture des tags : arrêt, rien n'a été modifié.")
             rows = self._supa_call("GET", "user_card_tags", "lisant les tags des cartes", params={
                 "select": "user_card_id,tag_id", "user_card_id": f"in.({','.join(ids[i:i + 100])})",
             })
@@ -418,16 +465,27 @@ class WikiMasters:
         return (data or {}).get("summary") or {}
 
     def _supa_call(self, method, table, what, **kw):
-        """Requête REST Supabase ; une panne réseau à ce stade arrête le script proprement."""
-        rate_limit(self.delay)
-        try:
-            resp = self.supa.request(method, f"{self.supabase_url}/rest/v1/{table}", timeout=20, **kw)
-        except (requests.Timeout, requests.ConnectionError) as e:
-            # rien n'a encore été modifié : arrêt propre plutôt qu'une trace d'erreur
-            sys.exit(f"{type(e).__name__} en {what} sur Supabase : réseau ou serveur indisponible, réessaie plus tard.")
-        r = self._check(resp)
-        r.raise_for_status()
-        return r.json()
+        """Requête REST Supabase. Une lecture est réessayée après une erreur serveur passagère ;
+        si la panne dure, le script s'arrête proprement."""
+        for wait in (*(RETRY_WAITS if method == "GET" else ()), None):
+            rate_limit(self.delay)
+            try:
+                resp = self.supa.request(method, f"{self.supabase_url}/rest/v1/{table}", timeout=20, **kw)
+            except (requests.Timeout, requests.ConnectionError) as e:
+                problem = type(e).__name__
+            else:
+                r = self._check(resp)
+                if r.status_code < 500:
+                    r.raise_for_status()
+                    return r.json()
+                problem = str(r.status_code)
+            if wait is None:
+                # rien n'a encore été modifié : arrêt propre plutôt qu'une trace d'erreur
+                sys.exit(f"{problem} en {what} sur Supabase : réseau ou serveur indisponible, réessaie plus tard.")
+            print(f"{problem} en {what} : nouvel essai dans {wait} s")
+            time.sleep(wait)
+            if not self.ensure_token():
+                sys.exit(f"Token expiré pendant l'attente en {what} : arrêt propre.")
 
     def tag_id(self, name, create=False, color=None):
         """Id du tag de ce nom ; le crée s'il manque et que create est vrai, sinon arrêt."""
@@ -449,6 +507,17 @@ class WikiMasters:
         print(f"Tag '{name}' créé.")
         return tag["id"]
 
+    def find_tag_id(self, name):
+        """Id du tag de ce nom, ou None s'il n'existe pas (ne crée rien, ne s'arrête pas)."""
+        if self._tags is None:
+            self._tags = self._supa_call("GET", "tags", "lisant les tags",
+                                         params={"select": "*", "user_id": f"eq.{self.auth.user_id}"})
+        return next((t["id"] for t in self._tags if str(t.get("name") or "").lower() == name.lower()), None)
+
+    def tag_label(self, tag_id):
+        """Nom d'un tag à partir de son id (l'id lui-même s'il est inconnu)."""
+        return next((str(t.get("name")) for t in self._tags or [] if t.get("id") == tag_id), tag_id)
+
     def add_tag(self, user_card_id, tag_id):
         rate_limit(self.delay)
         try:
@@ -467,6 +536,26 @@ class WikiMasters:
             return True, ""
         return False, f"{r.status_code} {r.text[:200]}"
 
+    def add_tags_bulk(self, rows):
+        """Pose plusieurs tags en une seule requête. rows : [(user_card_id, tag_id), ...].
+        Un 409 (doublon) fait échouer tout le lot : l'appelant retombe alors sur add_tag, un par un."""
+        rate_limit(self.delay)
+        try:
+            resp = self.supa.post(
+                f"{self.supabase_url}/rest/v1/user_card_tags",
+                json=[{"user_card_id": u, "tag_id": t} for u, t in rows],
+                headers={"Prefer": "return=minimal,resolution=ignore-duplicates", "Content-Type": "application/json"},
+                timeout=30,
+            )
+        except (requests.Timeout, requests.ConnectionError) as e:
+            raise ServerError(f"{type(e).__name__} sur POST user_card_tags (lot)") from e
+        r = self._check(resp)
+        if r.status_code >= 500:
+            raise ServerError(f"{r.status_code} {r.text[:200]}")
+        if r.status_code in (200, 201, 204):
+            return True, ""
+        return False, f"{r.status_code} {r.text[:200]}"
+
     def remove_tag(self, user_card_id, tag_id):
         rate_limit(self.delay)
         try:
@@ -477,6 +566,27 @@ class WikiMasters:
             )
         except (requests.Timeout, requests.ConnectionError) as e:
             raise ServerError(f"{type(e).__name__} sur DELETE user_card_tags") from e
+        r = self._check(resp)
+        if r.status_code >= 500:
+            raise ServerError(f"{r.status_code} {r.text[:200]}")
+        if r.status_code in (200, 204):
+            return True, ""
+        return False, f"{r.status_code} {r.text[:200]}"
+
+    def remove_tags_bulk(self, pairs):
+        """Retire plusieurs tags en une seule requête. pairs : [(user_card_id, tag_id), ...].
+        Le filtre croise cartes et tags : appeler seulement avec, pour chaque carte, TOUS les tags à retirer
+        parmi ces tags (les couples qui n'existent pas ne font rien)."""
+        cards, tags = sorted({u for u, _ in pairs}), sorted({t for _, t in pairs})
+        rate_limit(self.delay)
+        try:
+            resp = self.supa.delete(
+                f"{self.supabase_url}/rest/v1/user_card_tags",
+                params={"user_card_id": f"in.({','.join(cards)})", "tag_id": f"in.({','.join(tags)})"},
+                headers={"Prefer": "return=minimal"}, timeout=30,
+            )
+        except (requests.Timeout, requests.ConnectionError) as e:
+            raise ServerError(f"{type(e).__name__} sur DELETE user_card_tags (lot)") from e
         r = self._check(resp)
         if r.status_code >= 500:
             raise ServerError(f"{r.status_code} {r.text[:200]}")
@@ -531,6 +641,32 @@ def has_tag(item, tag_id, tag_name):
             if tag_id in values or tag_name in values:
                 return True
     return False
+
+
+def tag_ids_of(item):
+    """Ids des tags d'une carte, quelle que soit la forme renvoyée (collection du site ou user_card_tags)."""
+    ids = set()
+    for t in item.get("tags") or []:
+        if isinstance(t, str):
+            ids.add(t)
+        elif isinstance(t, dict):
+            nested = t.get("tag") if isinstance(t.get("tag"), dict) else {}
+            tid = t.get("tag_id") or t.get("id") or nested.get("id")
+            if tid:
+                ids.add(str(tid))
+    return ids
+
+
+def exclusivity(item, wanted_id, managed, free=()):
+    """Règle « un seul tag par carte », GUERRE (free) mis à part.
+    managed : ids des tags que le script peut remplacer (ex. les paliers de prix) ; tout autre tag de la
+    carte la bloque. Renvoie (poser, retirer, bloquants) : poser = wanted_id manque, retirer = tags gérés
+    à ôter pour ne laisser que wanted_id, bloquants = ids des tags étrangers (alors rien n'est modifié)."""
+    ids = tag_ids_of(item)
+    blockers = sorted(i for i in ids if i not in managed and i not in free and i != wanted_id)
+    if blockers:
+        return False, [], blockers
+    return wanted_id not in ids, sorted(i for i in ids if i in managed and i != wanted_id), []
 
 
 def connect(delay, auto_refresh):

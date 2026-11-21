@@ -1,0 +1,59 @@
+{
+  "_aide": "Règles de classement par thème. Chaque thème a des motifs (expressions régulières, sans tenir compte des majuscules) appliqués à la description Wikipédia de la carte (category) ; 'title' vise le titre quand la description est absente ou trop vague ; 'exclude' écarte les faux positifs. Un motif commence presque toujours par ^ : on regarde le début de la description, pas n'importe où. Une carte peut recevoir plusieurs thèmes. Le tag GUERRE (partie Bataille) est manuel et n'est jamais touché.",
+
+  "Personnalités": {
+    "category": [
+      "^(?:(?:ancien|ancienne|premier|première|futur|jeune)\\s+)?(?:acteur|actrice|comédien|comédienne|comique|humoriste|réalisateur|réalisatrice|cinéaste|scénariste|producteur|productrice|chanteur|chanteuse|auteur|autrice|compositeur|compositrice|musicien|musicienne|pianiste|violoniste|guitariste|batteur|rappeur|rappeuse|dj|danseur|danseuse|mannequin|écrivain|écrivaine|romancier|romancière|poète|poétesse|dramaturge|essayiste|journaliste|animateur|animatrice|présentateur|présentatrice|chroniqueur|chroniqueuse|youtubeur|youtubeuse|streamer|streameur|influenceur|influenceuse|peintre|sculpteur|sculptrice|photographe|dessinateur|dessinatrice|illustrateur|illustratrice|architecte|designer|styliste|couturier|couturière|footballeur|footballeuse|joueur|joueuse|basketteur|basketteuse|handballeur|handballeuse|rugbyman|tennisman|tenniswoman|golfeur|golfeuse|pilote|coureur|coureuse|cycliste|nageur|nageuse|patineur|patineuse|skieur|skieuse|athlète|boxeur|boxeuse|judoka|catcheur|catcheuse|gymnaste|escrimeur|escrimeuse|sportif|sportive|entraîneur|entraîneuse|sélectionneur|arbitre|homme politique|femme politique|politicien|politicienne|homme d'[ée]tat|femme d'[ée]tat|homme d'affaires|femme d'affaires|entrepreneur|entrepreneuse|chef d'entreprise|dirigeant|dirigeante|directeur|directrice|fondateur|fondatrice|cofondateur|cofondatrice|patron|patronne|haut fonctionnaire|haute fonctionnaire|fonctionnaire|diplomate|ministre|président|présidente|maire|député|députée|sénateur|sénatrice|conseiller|conseillère|militaire|général|officier|soldat|résistant|résistante|tireur|espion|espionne|policier|policière|gendarme|criminel|criminelle|tueur|tueuse|avocat|avocate|magistrat|magistrate|juge|roi|reine|empereur|impératrice|duc|duchesse|comte|comtesse|prince|princesse|baron|baronne|régent|régente|pape|évêque|cardinal|prêtre|religieux|religieuse|moine|saint|sainte|philosophe|historien|historienne|linguiste|égyptologue|archéologue|géographe|économiste|sociologue|psychologue|mathématicien|mathématicienne|physicien|physicienne|chimiste|biologiste|naturaliste|astronome|astronaute|ingénieur|ingénieure|inventeur|inventrice|explorateur|exploratrice|navigateur|navigatrice|aviateur|aviatrice|médecin|chirurgien|chirurgienne|chercheur|chercheuse|scientifique|professeur|enseignant|enseignante|ésotériste|personnalité|artiste|chef cuisinier|cuisinier|cuisinière|chef)\\b"
+    ],
+    "exclude": ["^chef-lieu", "^chef d'œuvre", "^navigateur (?:web|internet)"]
+  },
+
+  "Lieux": {
+    "category": [
+      "^(?:(?:ancien|ancienne)\\s+)?(?:ville|villes|commune|communes|village|hameau|bourg|localité|municipalité|capitale|préfecture|sous-préfecture|département|région|province|canton|arrondissement|quartier|district|comté|état|pays|territoire|établissement humain|île|îles|archipel|péninsule|presqu'île|cap|baie|golfe|détroit|mer|océan|lac|fleuve|rivière|cours d'eau|montagne|massif|volcan|vallée|désert|forêt|parc national|parc naturel|réserve naturelle|gare|station de métro|aéroport|port|pont|tunnel|route|autoroute|rue|avenue|place|château|abbaye|cathédrale|église|chapelle|basilique|mosquée|temple|palais|monument|musée|stade|gratte-ciel|tour|site archéologique|site)\\b",
+      "^page de liste de wikimédia"
+    ],
+    "title": [
+      "^liste (?:de|des|du) (?:villes|communes|villages|départements|régions|provinces)",
+      "^(?:gare|aéroport|pont|château|abbaye|cathédrale|église) (?:de|du|des|d')"
+    ],
+    "exclude": ["^(?:comté|état) (?:de|du) .* (?:groupe|chanteur)"]
+  },
+
+  "Médias et fiction": {
+    "category": [
+      "^(?:(?:ancien|ancienne)\\s+)?(?:film|films|téléfilm|court métrage|long métrage|documentaire|dessin animé|film d'animation|série télévisée|série d'animation|série animée|série de films|série de romans|série littéraire|feuilleton|mini-série|émission|émission de télévision|sitcom|anime|manga|bande dessinée|comic|roman|romans|nouvelle|conte|livre|ouvrage|œuvre|pièce de théâtre|opéra|comédie musicale|ballet|album|album studio|single|chanson|titre|tournée|chaîne de télévision|saga|franchise|personnage|héros|héroïne|super-héros|univers fictif|univers de fiction)\\b"
+    ],
+    "exclude": ["jeux? vid[ée]o"]
+  },
+
+  "Transports": {
+    "category": [
+      "^(?:(?:série|gamme|famille|lignée)\\s+de\\s+)?(?:modèles?\\s+d[e'’]\\s*)?(?:automobiles?|voitures?|moto|motos|motocyclette|scooter|vélo|bicyclette|avion|avions|hélicoptère|hélicoptères|aéronef|planeur|drone|train|trains|locomotive|automotrice|rame|tramway|métro|autobus|autocar|bus|camion|camionnette|utilitaire|monospace|berline|suv|coupé|cabriolet|roadster|véhicule|véhicules|char|blindé|navire|bateau|paquebot|cargo|ferry|voilier|yacht|sous-marin|porte-avions|croiseur|destroyer|frégate|fusée|lanceur|engin spatial)\\b"
+    ]
+  },
+
+  "Jeux": {
+    "category": [
+      "^(?:(?:série|serie|saga|compilation|collection|franchise)\\s+de\\s+)?jeux?\\s+vid[ée]os?\\b",
+      "^(?:jeu|jeux) (?:de société|de rôle|de cartes|de plateau|de stratégie|d'arcade|en ligne|mobile)\\b",
+      "^(?:console de jeux?|console de jeu vidéo)",
+      "^compilation (?:japonaise |américaine |française )?de jeux? vid[ée]o"
+    ],
+    "title": ["\\(jeu vidéo\\)$"]
+  },
+
+  "Informatique": {
+    "category": [
+      "^(?:(?:série|famille|ensemble|gamme)\\s+d[eu']\\s*)?(?:logiciels?|système d'exploitation|distribution (?:gnu/)?linux|noyau|langage(?: de programmation| informatique)?|forge logicielle|framework|bibliothèque logicielle|format de (?:données|fichier|représentation)|protocole|client (?:ftp|mail|de messagerie)|navigateur (?:web|internet)|moteur de recherche|moteur de rendu|base de données|microprocesseurs?|processeurs?|carte graphique|ordinateur|serveur|réseau|virtualisation|conteneur|infrastructure|plateforme|application|site web|service (?:de|en ligne|web)|algorithme|cryptographie|intelligence artificielle|laboratoire d'intelligence artificielle|fibre optique|fibre très fine)\\b"
+    ],
+    "title": ["\\((?:logiciel|langage|informatique)\\)$"]
+  },
+
+  "Savoirs": {
+    "category": [
+      "^(?:(?:série|famille|ensemble|gamme)\\s+d[eu']\\s*)?(?:objet astronomique|étoile|planète|galaxie|nébuleuse|astéroïde|comète|élément chimique|molécule|particule|théorème|théorie|loi|concept|discipline|science|branche de|famille de plantes|plante|arbre|fleur|champignon|espèce|famille d'|ordre d'|oiseau|mammifère|poisson|insecte|reptile|maladie|gène|protéine|virus|bactérie)\\b",
+      "\\bdu genre (?-i:[A-Z])"
+    ]
+  }
+}

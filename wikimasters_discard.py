@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """
-WikiMasters : pose le tag "discard" sur les cartes dont le prix moyen du marché
+WikiMasters : pose le tag "Tri · discard" sur les cartes dont le prix moyen du marché
 est inférieur ou égal à un seuil (par défaut 14, donc moins de 15).
 
 Par défaut en DRY-RUN : rien n'est modifié, un CSV est produit dans exports/.
 Les favoris, les shiny et les cartes en cours d'échange ne sont jamais tagués.
-Les cartes sans aucune vente ne sont jamais taguées "discard" : c'est le rôle
-de wikimasters_no_sales.py, qui leur pose le tag "jamais vendu".
+Les cartes sans aucune vente ne sont jamais taguées "Tri · discard" : c'est le rôle
+de wikimasters_no_sales.py, qui leur pose le tag "Tri · jamais vendu".
+Un seul tag par carte (GUERRE excepté) : une carte déjà dans un autre tag (thème, palier de prix...)
+n'est pas taguée.
 
   python wikimasters_discard.py                          # dry-run, seuil 14, raretés C,PC,R
   python wikimasters_discard.py --threshold 3            # autre seuil
@@ -19,15 +21,15 @@ Voir README.md pour la configuration (.env).
 import argparse
 import sys
 
-from wikimasters_common import (ServerError, add_common_args, card_name, connect, has_tag,
-                                open_price_cache, write_csv)
+from wikimasters_common import (COLOR_DISCARD, TAG_DISCARD, TAG_GUERRE, ServerError, add_common_args, card_name,
+                                connect, exclusivity, has_tag, open_price_cache, write_csv)
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--threshold", type=float, default=14, help="tag si prix moyen <= seuil (défaut 14)")
     ap.add_argument("--rarities", default="C,PC,R", help="raretés ciblées (défaut C,PC,R)")
-    ap.add_argument("--tag", default="discard", help="nom du tag (défaut discard)")
+    ap.add_argument("--tag", default=TAG_DISCARD, help=f"nom du tag (défaut '{TAG_DISCARD}')")
     ap.add_argument("--include-shiny", action="store_true", help="ne protège pas les shiny")
     ap.add_argument("--max-cards", type=int, default=50,
                     help="nombre max de cartes dont le prix est demandé au serveur par exécution ; "
@@ -36,8 +38,10 @@ def main():
     args = ap.parse_args()
 
     wm = connect(args.delay, args.auto_refresh)
-    tag_id = wm.tag_id(args.tag, create=args.create_tags, color="#9ca3af")
+    tag_id = wm.tag_id(args.tag, create=args.create_tags, color=COLOR_DISCARD)
     print(f"Tag '{args.tag}' -> {tag_id}")
+    guerre = wm.find_tag_id(TAG_GUERRE)
+    free = {guerre} if guerre else set()
     print(f"Mode : {'APPLY' if args.apply else 'DRY-RUN'} | seuil <= {args.threshold:g} | raretés {args.rarities}\n")
 
     price_cache = open_price_cache(args.cache_ttl)
@@ -92,10 +96,14 @@ def main():
             elif uc_id in pending or card_id in pending:
                 decision, reason = "skip", "échange en cours"
             elif price is None:
-                # pas de prix : géré par wikimasters_no_sales.py (tag "jamais vendu")
+                # pas de prix : géré par wikimasters_no_sales.py (tag "Tri · jamais vendu")
                 decision, reason = "keep", "aucune vente"
             elif price <= args.threshold:
-                decision, reason = "discard", f"{price} <= {args.threshold:g}"
+                _, _, blocked = exclusivity(item, tag_id, {tag_id}, free)
+                if blocked:
+                    decision, reason = "skip", "déjà dans " + ", ".join(wm.tag_label(b) for b in blocked)
+                else:
+                    decision, reason = "discard", f"{price} <= {args.threshold:g}"
             else:
                 reason = f"{price} > {args.threshold:g}"
 

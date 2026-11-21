@@ -101,7 +101,8 @@ def main():
         if args.only in (None, "tiers"):
             code = run("wikimasters_tiers.py", *common, *extra) or code
         if args.only in (None, "no-sales"):
-            code = run("wikimasters_no_sales.py", *common, *extra) or code
+            # sans --cache-only : il demande lui-même les prix que le discard n'a pas pu lire et reprend la suite
+            code = run("wikimasters_no_sales.py", *common, "--max-cards", "0") or code
     if args.notify:
         hours = (time.time() - start) / 3600
         if code == 0:

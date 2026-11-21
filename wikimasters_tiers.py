@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """
 WikiMasters : pose un tag de palier de prix sur les cartes dont le prix moyen
-du marché atteint un seuil (par défaut 75 puis x2 jusqu'à 9600). Seul le palier
+du marché atteint un seuil (par défaut 75, 150, 300, 600, 2400, 4800). Seul le palier
 le plus haut atteint est gardé : une carte à 200 reçoit "150+", et un ancien tag
-de palier ("75+") est retiré quand la carte change de palier.
-Les autres tags ne sont jamais touchés.
+de palier ("75+") est retiré quand la carte change de palier, de même qu'un tag "Tri"
+périmé (la carte a maintenant un prix).
+Un seul tag par carte (GUERRE excepté) : une carte déjà dans un autre tag (thème, tag perso)
+est ignorée, ses tags ne sont jamais touchés.
 
 Par défaut en DRY-RUN : rien n'est modifié, un CSV est produit dans exports/.
 
-  python wikimasters_tiers.py --rarities R                         # dry-run, paliers 75 à 9600
+  python wikimasters_tiers.py --rarities R                         # dry-run, paliers 75 à 4800
   python wikimasters_tiers.py --rarities R --tiers 50,100,500      # autres paliers
-  python wikimasters_tiers.py --rarities R --tag-format "val{seuil}"  # tags "val75", "val150"...
+  python wikimasters_tiers.py --rarities R --tag-format "val{seuil}"  # tags "val75", "val150"... (défaut "Prix {seuil:0>4}+")
   python wikimasters_tiers.py --rarities C,PC,R --cache-only       # prix du cache seulement, aucune requête de prix
   python wikimasters_tiers.py --rarities R --apply --limit 1       # test réel sur 1 carte
 
@@ -19,23 +21,20 @@ Voir README.md pour la configuration (.env).
 import argparse
 import sys
 
-from wikimasters_common import (ServerError, add_common_args, card_name, connect, has_tag,
-                                open_price_cache, write_csv)
-
-# couleurs des tags créés par --create-tags, du palier le plus bas au plus haut
-DEFAULT_TIERS = "75,150,300,600,1200,2400,4800,9600"
-COLORS = ["#facc15", "#fb923c", "#ef4444", "#a855f7", "#6366f1", "#0ea5e9", "#14b8a6", "#22c55e"]
+from wikimasters_common import (DEFAULT_TIERS, TAG_DISCARD, TAG_GUERRE, TAG_NO_SALES, TIER_COLORS, TIER_TAG_FORMAT,
+                                ServerError, add_common_args, card_name, connect, exclusivity, open_price_cache,
+                                tier_tag_name, write_csv)
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--rarities", required=True, help="raretés ciblées, ex. C,PC,R")
     ap.add_argument("--tiers", default=DEFAULT_TIERS,
-                    help="paliers de prix (défaut 75 puis x2 jusqu'à 9600)")
+                    help="paliers de prix (défaut 75,150,300,600,2400,4800)")
     ap.add_argument("--max-price", type=float, default=10000,
                     help="au-delà de ce prix moyen, la carte est ignorée comme aberrante (défaut 10000, 0 = pas de plafond)")
-    ap.add_argument("--tag-format", default="{seuil}+",
-                    help="nom du tag pour un palier, {seuil} remplacé par sa valeur (défaut '{seuil}+')")
+    ap.add_argument("--tag-format", default=TIER_TAG_FORMAT,
+                    help=f"nom du tag pour un palier, {{seuil}} remplacé par sa valeur (défaut '{TIER_TAG_FORMAT}')")
     ap.add_argument("--max-cards", type=int, default=50,
                     help="nombre max de cartes dont le prix est demandé au serveur par exécution ; "
                          "les cartes servies par le cache ne comptent pas (défaut 50, 0 = illimité)")
@@ -53,11 +52,20 @@ def main():
     # {seuil: (nom, id)}, du plus haut au plus bas
     tier_tags = {}
     for rank, t in enumerate(sorted(tiers)):
-        name = args.tag_format.format(seuil=f"{t:g}")
-        tier_tags[t] = (name, wm.tag_id(name, create=args.create_tags, color=COLORS[rank % len(COLORS)]))
+        name = tier_tag_name(t, args.tag_format)
+        tier_tags[t] = (name, wm.tag_id(name, create=args.create_tags, color=TIER_COLORS[rank % len(TIER_COLORS)]))
     for t in tiers:
         print(f"Palier >= {t:g} -> tag '{tier_tags[t][0]}' ({tier_tags[t][1]})")
     print(f"Mode : {'APPLY' if args.apply else 'DRY-RUN'} | raretés {args.rarities}\n")
+
+    # tags remplaçables : les paliers et les Tri (périmés dès que la carte atteint un palier)
+    managed = {i for _n, i in tier_tags.values()}
+    for name in (TAG_DISCARD, TAG_NO_SALES):
+        found = wm.find_tag_id(name)
+        if found:
+            managed.add(found)
+    guerre = wm.find_tag_id(TAG_GUERRE)
+    free = {guerre} if guerre else set()
 
     price_cache = open_price_cache(args.cache_ttl)
     rows, tagged, errors, fetched, from_cache, not_cached, removed = [], 0, 0, 0, 0, 0, 0
@@ -112,10 +120,12 @@ def main():
             elif tier is None:
                 reason = f"{price} < {tiers[-1]:g}"
             else:
-                need_add = not has_tag(item, tag_id, tag_name)
-                # anciens tags de palier de la carte, retirés pour ne garder que le bon
-                stale = [(n, i) for t, (n, i) in tier_tags.items() if t != tier and has_tag(item, i, n)]
-                if not need_add and not stale:
+                need_add, stale_ids, blocked = exclusivity(item, tag_id, managed, free)
+                # anciens paliers et tags Tri de la carte, retirés pour ne garder que le bon
+                stale = [(wm.tag_label(i), i) for i in stale_ids]
+                if blocked:
+                    decision, reason = "skip", "déjà dans " + ", ".join(wm.tag_label(b) for b in blocked)
+                elif not need_add and not stale:
                     decision, reason = "skip", f"déjà tagué {tag_name}"
                 else:
                     decision, reason = "tag", f"{price} >= {tier:g} -> {tag_name}"
