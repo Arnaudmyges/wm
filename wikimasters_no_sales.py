@@ -29,7 +29,8 @@ import sys
 import time
 
 from wikimasters_common import (COLOR_NO_SALES, DATA_DIR, TAG_GUERRE, TAG_NO_SALES, NotFound, ServerError,
-                                add_common_args, connect, exclusivity, has_tag, open_price_cache, write_csv)
+                                add_common_args, connect, exclusivity, has_tag, open_price_cache, sale_status,
+                                write_csv)
 
 STATE_FILE = DATA_DIR / "no_sales_state.json"
 
@@ -96,7 +97,7 @@ def main():
         tagged = has_tag(item, tag_id, args.tag)
         _, _, blocked = exclusivity(item, tag_id, {tag_id}, free)
         key = f"{card_id}:{r_code}"
-        price, sold, price_error, absent = None, None, None, False
+        price, sold, price_error, absent, unknown = None, None, None, False, False
 
         if not blocked:  # une carte déjà dans un autre tag n'a pas besoin de son prix
             entry = state.get(key)
@@ -126,11 +127,13 @@ def main():
                         server_errors += 1
                         price_errors += 1
                 if summary is not None:
-                    price = (summary.get(r_code) or {}).get("average")
-                    sold = price is not None
-                    state[key] = {"sold": sold, "at": time.time()}
-                    if args.apply:
-                        save_state(state)
+                    price, sold = sale_status(summary, r_code)
+                    if sold is None:
+                        unknown = True  # 5 ventes d'autres raretés : une vente plus ancienne reste possible
+                    else:
+                        state[key] = {"sold": sold, "at": time.time()}
+                        if args.apply:
+                            save_state(state)
 
         decision, reason = "keep", ""
         if blocked:
@@ -141,6 +144,9 @@ def main():
             decision, reason = "error", f"erreur prix ({price_error})"
         elif absent:
             decision, reason = "skip", "absente du marché (404)"
+        elif unknown:
+            # ni posé ni retiré : le site ne montre que les 5 dernières ventes, toutes d'une autre rareté
+            decision, reason = "skip", "indéterminée (5 ventes d'autres raretés)"
         elif sold:
             why = f"prix moyen {price}" if price is not None else "déjà vendue"
             decision, reason = ("untag", f"vendue depuis ({why})") if tagged else ("keep", why)
@@ -192,6 +198,9 @@ def main():
     n_blocked = sum(r["raison"].startswith("déjà dans") for r in rows)
     print(f"\n{len(rows)} cartes traitées sur {len(cards)} : {fetched} prix demandés, {from_cache} lus depuis le cache, "
           f"{known} déjà connues, {n_blocked} dans un autre tag (aucun prix demandé)")
+    n_unknown = sum(r["raison"].startswith("indéterminée") for r in rows)
+    if n_unknown:
+        print(f"{n_unknown} carte(s) indéterminée(s), ni taguées ni détaguées : 5 ventes récentes, toutes d'une autre rareté")
     if not_cached:
         print(f"{not_cached} cartes sautées car absentes du cache (--cache-only)")
     if not_reached:

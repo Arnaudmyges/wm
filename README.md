@@ -143,6 +143,8 @@ python wikimasters_no_sales.py --max-cards 0                     # tag « Tri ·
 
 `wikimasters_no_sales.py` garde le résultat de chaque carte dans `no_sales_state.json` : un passage interrompu reprend la suite, une carte vendue n'est plus redemandée et une carte sans vente est revérifiée après 7 jours (`--recheck-days`). Il ne demande aucun prix pour une carte qui a déjà un autre tag, et lui retire `Tri · jamais vendu` si elle l'avait.
 
+Le site ne donne que les **5 dernières ventes** d'une carte. Le prix utilisé par `Tri · discard` et les paliers est la moyenne de ces ventes pour la rareté de la carte. Une carte est `Tri · jamais vendu` seulement si la liste compte moins de 5 ventes et aucune de sa rareté. Si les 5 ventes sont toutes d'une autre rareté, la carte est indéterminée : son tag n'est ni posé ni retiré.
+
 ### Tri par thème
 
 `wikimasters_themes.py` range les cartes dans tes tags de thème (`Personnalités`, `Lieux`, `Médias et fiction`, `Transports`, `Informatique`, `Savoirs`, `Jeux`) d'après la description Wikipédia de la carte. Les règles sont dans `themes.json` : ce sont des motifs sur le début de la description (« acteur américain », « ville de… », « film de… »), que tu peux modifier sans toucher au code.

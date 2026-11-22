@@ -28,7 +28,7 @@ from datetime import datetime, timedelta, timezone
 
 from wikimasters_common import (COLOR_DISCARD, COLOR_NO_SALES, DATA_DIR, DEFAULT_TIERS, TAG_DISCARD, TAG_GUERRE,
                                 TAG_NO_SALES, TIER_COLORS, NotFound, ServerError, add_common_args, connect,
-                                exclusivity, has_tag, notify, tier_tag_name)
+                                exclusivity, has_tag, notify, sale_status, tier_tag_name)
 
 STATE_FILE = DATA_DIR / "watch_state.json"
 
@@ -89,7 +89,7 @@ def run(args):
         name = c.get("snapshot_title") or card_id
         item = {"tags": tags.get(uc_id, [])}
         try:
-            price = (wm.sales_summary(card_id).get(r_code) or {}).get("average")
+            price, sold = sale_status(wm.sales_summary(card_id), r_code)
         except NotFound as e:
             # carte absente du marché : un 404 se répéterait à chaque passage, on passe à la suivante
             # sans figer la date, sinon toutes les cartes suivantes seraient retraitées chaque heure
@@ -108,8 +108,10 @@ def run(args):
 
         # le tag voulu (un seul par carte : Tri ou palier) et son libellé
         wanted, wanted_label = None, ""
-        if price is None:
+        if sold is False:
             wanted, wanted_label = no_sales_tag, "jamais vendu"
+        elif price is None:
+            pass  # indéterminée : 5 ventes récentes, toutes d'une autre rareté
         elif args.max_price and price > args.max_price:
             pass  # moyenne aberrante : ni palier ni discard
         elif price <= args.threshold:

@@ -40,6 +40,7 @@ REFRESH_MARGIN = 300  # secondes
 SESSION_FILE = ".wm_session.json"  # session renouvelée, prioritaire sur le cookie de .env si plus récente
 COOKIE_CHUNK = 3180  # taille max d'un morceau de cookie sb-...-auth-token, comme @supabase/ssr
 RETRY_WAITS = (30, 120, 300)  # attentes (s) avant de relire une page après une erreur serveur passagère
+SALES_LIMIT = 5  # nombre de ventes récentes renvoyées par le site pour une carte
 
 # Tags posés par les scripts : noms et couleurs à un seul endroit.
 # Le préfixe regroupe les tags dans le menu du jeu (tri alphabétique) et les zéros de tête
@@ -461,8 +462,7 @@ class WikiMasters:
         return set(data.get("pendingTradeCardIds") or [])
 
     def sales_summary(self, card_id):
-        data = self._get_site(f"/api/marketplace/cards/{card_id}/sales", {"scope": "summary"})
-        return (data or {}).get("summary") or {}
+        return parse_sales(self._get_site(f"/api/marketplace/cards/{card_id}/sales", {"scope": "summary"}))
 
     def _supa_call(self, method, table, what, **kw):
         """Requête REST Supabase. Une lecture est réessayée après une erreur serveur passagère ;
@@ -629,6 +629,39 @@ def notify(title, body, priority=3, tags=()):
 
 
 # ---------------------------------------------------------------- logique
+
+def parse_sales(data):
+    """Résumé {rareté: {"average", "sales"}} d'après la réponse du site.
+
+    Le site ne donne que les SALES_LIMIT dernières ventes d'une carte : avec une liste pleine, "_truncated"
+    signale qu'une vente plus ancienne peut exister. Un format inconnu lève ServerError : il ne doit
+    jamais passer pour « aucune vente »."""
+    if isinstance(data, dict) and isinstance(data.get("summary"), dict):
+        return data["summary"]  # ancien format du site
+    recent = data.get("recent") if isinstance(data, dict) else None
+    if not isinstance(recent, list):
+        found = sorted(data) if isinstance(data, dict) else type(data).__name__
+        raise ServerError(f"réponse des ventes au format inconnu ({found})")
+    prices = {}
+    for sale in recent:
+        rarity = sale.get("rarity") if isinstance(sale, dict) else None
+        price = sale.get("final_price") if isinstance(sale, dict) else None
+        if not rarity or isinstance(price, bool) or not isinstance(price, (int, float)):
+            raise ServerError("vente au format inconnu dans la réponse du site")
+        prices.setdefault(rarity, []).append(price)
+    summary = {r: {"average": round(sum(p) / len(p)), "sales": len(p)} for r, p in prices.items()}
+    if len(recent) >= SALES_LIMIT:
+        summary["_truncated"] = True
+    return summary
+
+
+def sale_status(summary, rarity):
+    """(prix moyen, vendue) pour cette rareté ; vendue vaut None si on ne peut pas le savoir."""
+    entry = summary.get(rarity)
+    if entry:
+        return entry.get("average"), True
+    return None, None if summary.get("_truncated") else False
+
 
 def has_tag(item, tag_id, tag_name):
     for t in item.get("tags") or []:
