@@ -75,8 +75,48 @@ def run(args):
     tags = wm.card_tags(c["id"] for c in cards)
     pending = wm.pending_trades() if cards else set()
 
-    done, new_since = [], since
+    done = []
+    # une entrée par carte, dans l'ordre : [obtained_at, état], état True = traitée, False = à reprendre,
+    # None = tag pas encore écrit. La date gardée est celle de la dernière carte avant la première pas traitée.
+    progress = []
+    batch = []  # tags en attente d'écriture : [(indice dans progress, user_card_id, action, (nom, rareté, prix))]
     errors = stopped = 0
+
+    def flush():
+        """Écrit les tags en attente : les ajouts en une seule requête (carte par carte si le lot est refusé),
+        puis les retraits carte par carte. False après 3 erreurs : il faut arrêter le passage."""
+        nonlocal errors
+        adds = [(uc, action[0][1]) for _i, uc, action, _info in batch if action[0]]
+        bulk_ok = False
+        if len(adds) > 1:
+            try:
+                bulk_ok, err = wm.add_tags_bulk(adds)
+            except ServerError as e:
+                bulk_ok, err = False, str(e)
+            if not bulk_ok:  # une écriture en double ne fait rien : reprendre carte par carte est sans risque
+                print(f"Lot de {len(adds)} tags refusé ({err}) : écriture carte par carte")
+        try:
+            for i, uc, (tag, to_remove, label), (name, r_code, price) in batch:
+                try:
+                    ok, err = wm.add_tag(uc, tag[1]) if tag and not bulk_ok else (True, "")
+                    for tid in to_remove if ok else []:
+                        ok, err = wm.remove_tag(uc, tid)
+                        if not ok:
+                            break
+                except ServerError as e:
+                    ok, err = False, str(e)
+                progress[i][1] = ok
+                if ok:
+                    done.append((name, r_code, price, label))
+                    continue
+                print(f"[error] {r_code:<3} {str(price):>5}  {name}  (erreur tag : {err})")
+                errors += 1
+                if errors >= 3:
+                    return False  # les cartes suivantes du lot restent à reprendre
+            return True
+        finally:
+            batch.clear()
+
     for c in cards:
         if not wm.ensure_token():
             print("Token expiré et non renouvelé : arrêt, la suite au prochain passage.")
@@ -91,12 +131,12 @@ def run(args):
             # carte absente du marché : un 404 se répéterait à chaque passage, on passe à la suivante
             # sans figer la date, sinon toutes les cartes suivantes seraient retraitées chaque heure
             print(f"[skip ] {r_code:<3}    ?     {name}  (absente du marché : {e})")
-            if errors == 0:
-                new_since = c["obtained_at"]
+            progress.append([c["obtained_at"], True])
             continue
         except ServerError as e:
             # date figée avant cette carte : elle et les suivantes seront reprises
             print(f"[error] {r_code:<3}    ?     {name}  (erreur prix : {e})")
+            progress.append([c["obtained_at"], False])
             errors += 1
             if errors >= 3:
                 stopped = 3
@@ -133,29 +173,26 @@ def run(args):
 
         label = action[2] if action else ("déjà classée : " + ", ".join(wm.tag_label(b) for b in blocked)
                                           if blocked else "rien")
-        if action and args.apply:
-            tag, to_remove = action[0], action[1]
-            try:
-                ok, err = wm.add_tag(uc_id, tag[1]) if tag else (True, "")
-                for tid in to_remove if ok else []:
-                    ok, err = wm.remove_tag(uc_id, tid)
-                    if not ok:
-                        break
-            except ServerError as e:
-                ok, err = False, str(e)
-            if not ok:
-                print(f"[error] {r_code:<3} {str(price):>5}  {name}  (erreur tag : {err})")
-                errors += 1
-                if errors >= 3:
-                    stopped = 3
-                    break
-                continue
         print(f"[{'tag' if action else 'keep':5}] {r_code:<3} {str(price):>5}  {name}  ({label})")
+        if action and args.apply:
+            progress.append([c["obtained_at"], None])
+            batch.append((len(progress) - 1, uc_id, action, (name, r_code, price)))
+            if len(batch) >= max(1, args.batch) and not flush():
+                stopped = 3
+                break
+            continue
+        progress.append([c["obtained_at"], True])
         if action:
             done.append((name, r_code, price, label))
-        if errors == 0:
-            new_since = c["obtained_at"]
 
+    if batch and not flush():
+        stopped = 3
+
+    new_since = since
+    for obtained_at, ok in progress:
+        if not ok:
+            break
+        new_since = obtained_at
     if args.apply and not args.since:
         save_since(new_since)
 
@@ -206,6 +243,8 @@ def main():
     ap.add_argument("--since", help="traite les cartes obtenues après cette date ISO 8601 (sans toucher à l'état)")
     ap.add_argument("--first-lookback", type=float, default=24,
                     help="sans état précédent, remonte ce nombre d'heures (défaut 24)")
+    ap.add_argument("--batch", type=int, default=50,
+                    help="tags posés par requête : écrits par lots de cette taille (défaut 50, 1 = carte par carte)")
     ap.add_argument("--no-animated", action="store_true", help=f"ne met pas à jour le tag {TAG_ANIMATED}")
     ap.add_argument("--notify", action="store_true", help="envoie le résumé sur ntfy / Discord")
     ap.add_argument("--notify-high", type=float, default=2400,

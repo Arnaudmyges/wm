@@ -198,7 +198,7 @@ python wikimasters_clean.py --apply                # nettoyage complet (retraits
 
 ## Sur un serveur : surveillance continue
 
-`wikimasters_watch.py` ne traite que les cartes obtenues depuis son dernier passage (packs, récompenses…). Chacune reçoit directement `Tri · discard`, son palier ou `Tri · jamais vendu`, avec les mêmes protections que les autres scripts. Lancé toutes les heures, il tague les nouvelles cartes peu après leur arrivée, en quelques requêtes seulement. Il met ensuite à jour `Animée` sur toute la collection (voir [Cartes animées](#cartes-animées)).
+`wikimasters_watch.py` ne traite que les cartes obtenues depuis son dernier passage (packs, récompenses…). Chacune reçoit directement `Tri · discard`, son palier ou `Tri · jamais vendu`, avec les mêmes protections que les autres scripts. Lancé toutes les heures, il tague les nouvelles cartes peu après leur arrivée. Il lui faut une requête de prix par carte, et les tags sont posés par lots de 50 en une seule requête (`--batch` pour changer, `--batch 1` pour écrire carte par carte ; si le site refuse un lot, il retombe sur l'écriture carte par carte). Au plafond de 5 requêtes par minute, ça fait près de 300 cartes par heure, de quoi suivre un compte PRO qui ouvre tous ses paquets (environ 100 cartes par heure). Il met ensuite à jour `Animée` sur toute la collection (voir [Cartes animées](#cartes-animées)).
 
 ```bash
 python wikimasters_watch.py                                   # simulation, cartes des dernières 24 h au 1er passage
