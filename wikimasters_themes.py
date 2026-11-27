@@ -6,7 +6,7 @@ Les règles sont dans themes.json : on les modifie sans toucher au code.
 
 Ce script ne s'occupe par défaut que des raretés SR, UR et L : les C, PC et R ne sont triées que par
 toi. Il ne pose un thème que sur une carte sans tag : ce que tu as posé à la main n'est jamais modifié
-ni retiré. Un seul tag par carte (GUERRE, partie Bataille, excepté) : une carte a au plus un thème, une
+ni retiré. Un seul tag par carte (GUERRE, partie Bataille, et Animée exceptés) : une carte a au plus un thème, une
 carte déjà dans un tag "Tri" ou dans un tag perso est ignorée, et un palier de prix ("Prix 0075+"...)
 est remplacé par le thème. Une carte qu'aucune règle ne reconnaît reste sans thème.
 
@@ -30,8 +30,8 @@ import re
 import sys
 from pathlib import Path
 
-from wikimasters_common import (BASE_DIR, DEFAULT_TIERS, TAG_GUERRE, ServerError, add_common_args, card_name, connect,
-                                exclusivity, has_tag, tag_ids_of, tier_tag_name, write_csv)
+from wikimasters_common import (BASE_DIR, DEFAULT_TIERS, ServerError, add_common_args, card_name, connect, exclusivity,
+                                free_tag_ids, has_tag, tag_ids_of, tier_tag_name, write_csv)
 
 THEMES_FILE = BASE_DIR / "themes.json"
 THEME_COLOR = "#818cf8"  # couleur des thèmes créés par --create-tags
@@ -84,10 +84,9 @@ def main():
     wm = connect(args.delay, args.auto_refresh)
     tag_ids = {t: wm.tag_id(t, create=args.create_tags, color=THEME_COLOR) for t in themes}
     print(f"Thèmes : {', '.join(f'{t} ({tag_ids[t][:8]}…)' for t in themes)}")
-    # paliers de prix : remplacés par le thème ; GUERRE : seul tag qui peut se superposer
+    # paliers de prix : remplacés par le thème ; GUERRE et Animée : seuls tags qui peuvent se superposer
     prix_ids = {i for i in (wm.find_tag_id(tier_tag_name(float(t))) for t in DEFAULT_TIERS.split(",")) if i}
-    guerre = wm.find_tag_id(TAG_GUERRE)
-    free = {guerre} if guerre else set()
+    free = free_tag_ids(wm)
     print(f"Mode : {'APPLY' if args.apply else 'DRY-RUN'} | raretés {args.rarities}\n")
 
     rows, pending = [], []  # pending : [(user_card_id, tag_id, ligne du rapport, ids de paliers à retirer)]

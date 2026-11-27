@@ -49,8 +49,11 @@ TAG_DISCARD = "Tri · discard"
 TAG_NO_SALES = "Tri · jamais vendu"
 TIER_TAG_FORMAT = "Prix {seuil:0>4}+"  # {seuil} = valeur du palier : 75 -> "Prix 0075+"
 DEFAULT_TIERS = "75,150,300,600,2400,4800"
-TAG_GUERRE = "GUERRE"  # partie Bataille du jeu : le seul tag qui peut se superposer à un autre, jamais touché
+TAG_GUERRE = "GUERRE"  # partie Bataille du jeu : se superpose aux autres tags, jamais touché
+# carte dont l'image est un GIF animé : se superpose aux autres tags, posé et retiré par wikimasters_animated.py
+TAG_ANIMATED = "Animée"
 COLOR_DISCARD = "#9ca3af"
+COLOR_ANIMATED = "#22d3ee"
 COLOR_NO_SALES = "#f472b6"
 # couleurs des paliers à la création (--create-tags), du plus bas au plus haut : jaune -> rouge sombre
 TIER_COLORS = ["#facc15", "#f59e0b", "#f97316", "#ef4444", "#dc2626", "#991b1b"]
@@ -311,6 +314,141 @@ def open_price_cache(ttl_hours):
     return cache
 
 
+# ---------------------------------------------------------------- images animées
+
+ANIM_CACHE_FILE = "anim_cache.json"
+ANIM_MAX_BYTES = 20 * 1024 * 1024  # au-delà, le GIF n'est pas lu (jugé indéterminé)
+# une animation change d'image au moins une fois en moins d'une seconde : sinon c'est un diaporama lent
+# (ex. Cancer de la thyroïde, 2 s par image), qui paraît fixe sur la carte. Durées en centièmes de seconde ;
+# les vraies animations vues vont de 0 à 45.
+ANIM_MAX_DELAY = 100
+ANIM_RULE = 2  # à changer avec la règle : le cache des anciennes réponses est alors ignoré
+# Wikimedia demande un User-Agent qui dise qui appelle : https://meta.wikimedia.org/wiki/User-Agent_policy
+WIKIMEDIA_UA = f"{USER_AGENT} (+https://github.com/Arnaudmyges/wm)"
+
+
+def is_gif_url(url):
+    """L'URL désigne-t-elle un fichier .gif (paramètres ?... ignorés) ?"""
+    return bool(url) and urllib.parse.urlsplit(url).path.lower().endswith(".gif")
+
+
+def _skip_sub_blocks(data, pos):
+    """Position après une suite de sous-blocs GIF (terminée par un octet nul), ou None si tronquée."""
+    while pos < len(data):
+        size = data[pos]
+        pos += 1
+        if size == 0:
+            return pos
+        pos += size
+    return None
+
+
+def gif_animation(data):
+    """(images, rapide, lecture finie) pour un GIF : nombre d'images trouvées, et si l'une d'elles reste
+    affichée moins de ANIM_MAX_DELAY centièmes de seconde. La lecture s'arrête dès que les deux sont
+    acquis (2 images et une rapide). Lecture finie vaut False si les données s'arrêtent avant ;
+    (None, False, True) si ce n'est pas un GIF."""
+    if data[:6] not in (b"GIF87a", b"GIF89a"):
+        return (None, False, True) if len(data) >= 6 else (0, False, False)
+    if len(data) < 13:
+        return 0, False, False
+    pos = 13
+    if data[10] & 0x80:  # palette globale
+        pos += 3 * (2 << (data[10] & 7))
+    frames, fast, timed = 0, False, False  # timed : l'image à venir a reçu sa durée
+    while pos < len(data):
+        block = data[pos]
+        if block == 0x2C:  # image
+            if pos + 10 > len(data):
+                return frames, fast, False
+            frames += 1
+            # sans bloc de durée, les navigateurs enchaînent les images au plus vite (ex. Brachiosaure)
+            fast, timed = fast or not timed, False
+            if frames >= 2 and fast:
+                return frames, fast, True
+            flags = data[pos + 9]
+            pos += 10 + (3 * (2 << (flags & 7)) if flags & 0x80 else 0) + 1  # + palette locale + taille LZW
+            pos = _skip_sub_blocks(data, pos)
+        elif block == 0x21:  # extension
+            if pos + 6 > len(data):
+                return frames, fast, False
+            if data[pos + 1] == 0xF9:  # contrôle graphique : durée d'affichage de l'image qui suit
+                fast = fast or (data[pos + 4] | data[pos + 5] << 8) < ANIM_MAX_DELAY
+                timed = True
+            pos = _skip_sub_blocks(data, pos + 2)
+        else:  # 0x3B fin du fichier, ou octet inattendu
+            return frames, fast, True
+        if pos is None:
+            return frames, fast, False
+    return frames, fast, False
+
+
+def fetch_gif_animated(url, session=None):
+    """True si le GIF est une vraie animation (plusieurs images, dont une affichée moins de
+    ANIM_MAX_DELAY), False sinon (image fixe ou diaporama lent), None si on ne peut pas savoir
+    (erreur réseau, refus de Wikimedia, fichier trop gros ou qui n'est pas un GIF).
+    Le téléchargement s'arrête dès que la réponse est sûre."""
+    http = session or requests
+    try:
+        with http.get(url, headers={"User-Agent": WIKIMEDIA_UA}, timeout=30, stream=True) as r:
+            if r.status_code != 200:
+                print(f"  image refusée ({r.status_code}) : {url}")
+                return None
+            data = bytearray()
+            for chunk in r.iter_content(64 * 1024):
+                data += chunk
+                frames, fast, done = gif_animation(data)
+                if frames is None:
+                    return None
+                if done:
+                    return frames >= 2 and fast
+                if len(data) > ANIM_MAX_BYTES:
+                    print(f"  image trop lourde, ignorée : {url}")
+                    return None
+            frames, fast, _done = gif_animation(data)
+            return None if not frames else frames >= 2 and fast
+    except requests.RequestException as e:
+        print(f"  image injoignable ({type(e).__name__}) : {url}")
+        return None
+
+
+class AnimCache:
+    """Cache persistant {"rule": ANIM_RULE, "images": {image_url: animé (bool)}} : une image Wikimedia ne change
+    pas d'URL sans changer de fichier, donc une réponse sûre est gardée sans limite de durée, tant que la règle
+    ne change pas. Les cas indéterminés ne sont pas gardés."""
+
+    def __init__(self, path: Path = None):
+        self.path = path or DATA_DIR / ANIM_CACHE_FILE
+        self.data, self.fetched = {}, 0
+        if self.path.exists():
+            try:
+                raw = json.loads(self.path.read_text(encoding="utf-8"))
+                if isinstance(raw, dict) and raw.get("rule") == ANIM_RULE:
+                    self.data = raw.get("images") or {}
+                else:
+                    print(f"Cache {self.path.name} d'une ancienne règle : les GIF sont relus.")
+            except (OSError, ValueError) as e:
+                print(f"Cache {self.path.name} illisible ({e}), ignoré.")
+        self.session = requests.Session()
+
+    def animated(self, url):
+        """True / False / None (indéterminé) pour cette image ; ne télécharge que les .gif pas encore vus."""
+        if not is_gif_url(url):
+            return False
+        if url in self.data:
+            return self.data[url]
+        if self.fetched:
+            time.sleep(1)  # politesse envers Wikimedia (hors du plafond de 5 requêtes par minute du site)
+        self.fetched += 1
+        result = fetch_gif_animated(url, self.session)
+        if result is not None:
+            self.data[url] = result
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"rule": ANIM_RULE, "images": self.data}, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(self.path)
+        return result
+
+
 # ---------------------------------------------------------------- client
 
 class ServerError(Exception):
@@ -441,6 +579,37 @@ class WikiMasters:
             if len(page) < 1000:
                 return cards
             last = page[-1]["id"]
+
+    def owned_gif_cards(self):
+        """Cartes possédées (toutes raretés) dont l'image est un .gif, avec image_url et hide_image :
+        le filtre est fait par Supabase, quelques requêtes suffisent pour toute la collection."""
+        cards, last = [], None
+        while True:
+            params = {
+                "select": "id,card_id,snapshot_rarity,snapshot_title,cards!inner(image_url,hide_image)",
+                "user_id": f"eq.{self.auth.user_id}", "count": "gt.0", "cards.image_url": "ilike.*.gif*",
+                "order": "id.asc", "limit": 1000,
+            }
+            if last:
+                params["id"] = f"gt.{last}"
+            page = self._supa_call("GET", "user_cards", "lisant les cartes à GIF", params=params)
+            cards += page
+            if len(page) < 1000:
+                return cards
+            last = page[-1]["id"]
+
+    def cards_with_tag(self, tag_id):
+        """Ids (user_card_id) des cartes qui portent ce tag."""
+        ids, offset = set(), 0
+        while True:
+            page = self._supa_call("GET", "user_card_tags", "lisant les cartes d'un tag", params={
+                "select": "user_card_id", "tag_id": f"eq.{tag_id}",
+                "order": "user_card_id.asc", "limit": 1000, "offset": offset,
+            })
+            ids |= {row["user_card_id"] for row in page}
+            if len(page) < 1000:
+                return ids
+            offset += 1000
 
     def card_tags(self, user_card_ids):
         """{user_card_id: [{"tag_id": ...}]} pour ces cartes."""
@@ -690,8 +859,14 @@ def tag_ids_of(item):
     return ids
 
 
+def free_tag_ids(wm):
+    """Ids des tags qui se superposent aux autres sans compter dans la règle du tag unique :
+    GUERRE et Animée (ceux qui existent)."""
+    return {i for i in (wm.find_tag_id(TAG_GUERRE), wm.find_tag_id(TAG_ANIMATED)) if i}
+
+
 def exclusivity(item, wanted_id, managed, free=()):
-    """Règle « un seul tag par carte », GUERRE (free) mis à part.
+    """Règle « un seul tag par carte », GUERRE et Animée (free) mis à part.
     managed : ids des tags que le script peut remplacer (ex. les paliers de prix) ; tout autre tag de la
     carte la bloque. Renvoie (poser, retirer, bloquants) : poser = wanted_id manque, retirer = tags gérés
     à ôter pour ne laisser que wanted_id, bloquants = ids des tags étrangers (alors rien n'est modifié)."""

@@ -4,7 +4,7 @@ WikiMasters : pose le tag "Tri · jamais vendu" sur les cartes sans aucun tag qu
 vente sur le marché pour leur rareté, et le retire dès qu'une vente apparaît.
 
 Une carte qui a un autre tag (thème, tag perso, palier de prix, discard) ne reçoit jamais ce tag, et
-le perd si elle l'avait. GUERRE ne compte pas. Les autres tags ne sont jamais touchés.
+le perd si elle l'avait. GUERRE et Animée ne comptent pas. Les autres tags ne sont jamais touchés.
 
 Le tag est informatif : il est posé aussi sur les favoris, les shiny et les
 cartes en cours d'échange.
@@ -28,9 +28,8 @@ import json
 import sys
 import time
 
-from wikimasters_common import (COLOR_NO_SALES, DATA_DIR, TAG_GUERRE, TAG_NO_SALES, NotFound, ServerError,
-                                add_common_args, connect, exclusivity, has_tag, open_price_cache, sale_status,
-                                write_csv)
+from wikimasters_common import (COLOR_NO_SALES, DATA_DIR, NotFound, ServerError, TAG_NO_SALES, add_common_args, connect,
+                                exclusivity, free_tag_ids, has_tag, open_price_cache, sale_status, write_csv)
 
 STATE_FILE = DATA_DIR / "no_sales_state.json"
 
@@ -69,8 +68,7 @@ def main():
     wm = connect(args.delay, args.auto_refresh)
     tag_id = wm.tag_id(args.tag, create=args.create_tags, color=COLOR_NO_SALES)
     print(f"Tag '{args.tag}' -> {tag_id}")
-    guerre = wm.find_tag_id(TAG_GUERRE)
-    free = {guerre} if guerre else set()
+    free = free_tag_ids(wm)
     rarities = [r.strip() for r in args.rarities.split(",") if r.strip()]
     print(f"Mode : {'APPLY' if args.apply else 'DRY-RUN'} | raretés {args.rarities}\n")
 

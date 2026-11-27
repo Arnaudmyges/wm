@@ -5,8 +5,10 @@ récompenses...). Chacune reçoit, selon son prix moyen du marché :
   - "Tri · discard" si prix <= seuil (jamais sur favoris, shiny, échanges en cours) ;
   - son palier de prix ("Prix 0075+" ... "Prix 4800+") ;
   - "Tri · jamais vendu" si elle n'a encore aucune vente.
-Un seul tag par carte (GUERRE excepté) : ces tags se remplacent entre eux, et une carte déjà dans un
+Un seul tag par carte (GUERRE et Animée exceptés) : ces tags se remplacent entre eux, et une carte déjà dans un
 autre tag (thème, tag perso) n'est pas touchée.
+Ensuite, le tag "Animée" est mis à jour sur toute la collection (voir wikimasters_animated.py) :
+quelques requêtes seulement, il se superpose aux autres tags.
 Un résumé est envoyé sur ntfy et/ou Discord (voir README.md).
 
 Fait pour tourner régulièrement (timer systemd, cron) : la date de la dernière
@@ -26,9 +28,10 @@ import json
 import sys
 from datetime import datetime, timedelta, timezone
 
-from wikimasters_common import (COLOR_DISCARD, COLOR_NO_SALES, DATA_DIR, DEFAULT_TIERS, TAG_DISCARD, TAG_GUERRE,
-                                TAG_NO_SALES, TIER_COLORS, NotFound, ServerError, add_common_args, connect,
-                                exclusivity, has_tag, notify, sale_status, tier_tag_name)
+from wikimasters_animated import sync_animated
+from wikimasters_common import (COLOR_DISCARD, COLOR_NO_SALES, DATA_DIR, DEFAULT_TIERS, NotFound, ServerError,
+                                TAG_ANIMATED, TAG_DISCARD, TAG_NO_SALES, TIER_COLORS, add_common_args, connect,
+                                exclusivity, free_tag_ids, has_tag, notify, sale_status, tier_tag_name)
 
 STATE_FILE = DATA_DIR / "watch_state.json"
 
@@ -62,21 +65,15 @@ def run(args):
         name = tier_tag_name(t)
         tier_tags[t] = (name, wm.tag_id(name, create=args.create_tags, color=TIER_COLORS[rank % len(TIER_COLORS)]))
 
-    # tags que le script peut remplacer (Tri et paliers) ; GUERRE est le seul à pouvoir se superposer
+    # tags que le script peut remplacer (Tri et paliers) ; GUERRE et Animée sont les seuls à pouvoir se superposer
     managed = {discard_tag[1], no_sales_tag[1], *(i for _n, i in tier_tags.values())}
-    guerre = wm.find_tag_id(TAG_GUERRE)
-    free = {guerre} if guerre else set()
+    free = free_tag_ids(wm)
 
     since = load_since(args)
     cards = wm.new_cards(since, rarities)
     print(f"Mode : {'APPLY' if args.apply else 'DRY-RUN'} | {len(cards)} carte(s) obtenue(s) après {since}\n")
-    if not cards:
-        if args.apply and not args.since:
-            save_since(since)
-        return 0
-
     tags = wm.card_tags(c["id"] for c in cards)
-    pending = wm.pending_trades()
+    pending = wm.pending_trades() if cards else set()
 
     done, new_since = [], since
     errors = stopped = 0
@@ -166,17 +163,30 @@ def run(args):
     print(f"\n{n_seen} carte(s) taguée(s)" + ("" if args.apply else " (dry-run, rien modifié)")
           + (f", {errors} erreur(s) : reprise au prochain passage" if errors else ""))
 
-    if args.notify and (done or errors):
+    anim_added, anim_removed = [], []
+    if not args.no_animated and not stopped:
+        print(f"\n--- tag {TAG_ANIMATED}")
+        try:
+            anim_added, anim_removed, _unknown, anim_err, _written = sync_animated(wm, args.apply, args.create_tags)
+        except ServerError as e:
+            anim_err = str(e)
+            print(f"Erreur pendant le passage {TAG_ANIMATED} : {anim_err}")
+        errors += bool(anim_err)
+
+    if args.notify and (done or errors or anim_added or anim_removed):
         lines = []
         # paliers d'abord, du plus cher au moins cher, puis jamais vendu, puis discard
         order = {"jamais vendu": 1, "discard": 2, "vendue": 3}
         for name, r_code, price, label in sorted(done, key=lambda d: (order.get(d[3], 0), -(d[2] or 0))):
             icon = {"discard": "🗑️", "jamais vendu": "❔", "vendue": "✅"}.get(label, "💰")
             lines.append(f"{icon} {name} ({r_code}) : {price if price is not None else '-'} → {label}")
+        lines += [f"🎞️ {name} ({r_code}) → {TAG_ANIMATED}" for name, r_code in anim_added]
+        lines += [f"🎞️ {name} ({r_code}) : n'est plus animée" for name, r_code in anim_removed]
         if errors:
-            lines.append(f"⚠️ {errors} carte(s) en erreur, reprises au prochain passage")
+            lines.append(f"⚠️ {errors} erreur(s), reprise au prochain passage")
         top = max((t for t in tiers for _n, _r, p, lab in done if lab == tier_tags[t][0]), default=0)
-        title = f"WikiMasters : {len(cards)} nouvelle(s) carte(s)" + ("" if args.apply else " (simulation)")
+        title = (f"WikiMasters : {len(cards)} nouvelle(s) carte(s)" if cards else f"WikiMasters : tag {TAG_ANIMATED}") \
+            + ("" if args.apply else " (simulation)")
         notify(title, "\n".join(lines), priority=4 if top >= args.notify_high else 3,
                tags=["moneybag"] if top else ["black_joker"])
     return stopped
@@ -196,6 +206,7 @@ def main():
     ap.add_argument("--since", help="traite les cartes obtenues après cette date ISO 8601 (sans toucher à l'état)")
     ap.add_argument("--first-lookback", type=float, default=24,
                     help="sans état précédent, remonte ce nombre d'heures (défaut 24)")
+    ap.add_argument("--no-animated", action="store_true", help=f"ne met pas à jour le tag {TAG_ANIMATED}")
     ap.add_argument("--notify", action="store_true", help="envoie le résumé sur ntfy / Discord")
     ap.add_argument("--notify-high", type=float, default=2400,
                     help="priorité haute ntfy si une carte atteint ce palier (défaut 2400)")

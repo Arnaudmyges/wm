@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """
 Passage complet : discard, paliers de prix puis tag "jamais vendu" sur les
-mêmes raretés, avec renouvellement auto du token. La mise en veille de
-l'ordinateur est bloquée tant que ça tourne (Linux, macOS, Windows).
+mêmes raretés, puis tag "Animée" sur toute la collection, avec renouvellement
+auto du token. La mise en veille de l'ordinateur est bloquée tant que ça tourne
+(Linux, macOS, Windows).
 
   python run_wikimasters.py                         # vrai passage : C,PC,R, discard < 15
   python run_wikimasters.py --dry-run               # simulation, rien n'est modifié
   python run_wikimasters.py --rarities R --threshold 5
   python run_wikimasters.py --only tiers            # paliers seulement
+  python run_wikimasters.py --only animated         # tag "Animée" seulement
 
 Les paliers et "jamais vendu" utilisent les prix que le discard vient de mettre
 en cache : aucune requête de prix en double.
@@ -73,7 +75,7 @@ def main():
     ap.add_argument("--rarities", default="C,PC,R", help="raretés traitées (défaut C,PC,R)")
     ap.add_argument("--threshold", type=float, default=14, help="seuil discard : prix moyen <= seuil (défaut 14)")
     ap.add_argument("--dry-run", action="store_true", help="simulation : aucun tag modifié")
-    ap.add_argument("--only", choices=["discard", "tiers", "no-sales"], help="ne lance qu'une des étapes")
+    ap.add_argument("--only", choices=["discard", "tiers", "no-sales", "animated"], help="ne lance qu'une des étapes")
     ap.add_argument("--create-tags", action="store_true", help="crée les tags manquants dans le jeu")
     # 48 h : à 5 requêtes par minute, le discard d'une grosse collection dure plus de 24 h,
     # et les paliers et « jamais vendu » relisent ses prix en cache
@@ -91,7 +93,7 @@ def main():
 
     code = 0
     with NoSleep():
-        if args.only != "tiers":
+        if args.only not in ("tiers", "animated"):
             code = run("wikimasters_discard.py", *common, "--threshold", f"{args.threshold:g}", "--max-cards", "0")
             # 0 = fini, 3 = arrêt sur erreurs serveur : les prix déjà en cache restent exploitables
             if code not in (0, 3):
@@ -103,6 +105,11 @@ def main():
         if args.only in (None, "no-sales"):
             # sans --cache-only : il demande lui-même les prix que le discard n'a pas pu lire et reprend la suite
             code = run("wikimasters_no_sales.py", *common, "--max-cards", "0") or code
+        if args.only in (None, "animated") and code != 2:  # 2 = session expirée : inutile d'insister
+            # toutes raretés : le filtre sur les GIF est fait par Supabase, quelques requêtes suffisent
+            anim = ["--auto-refresh"] + (["--apply"] if not args.dry_run else []) \
+                + (["--create-tags"] if args.create_tags else [])
+            code = run("wikimasters_animated.py", *anim) or code
     if args.notify:
         hours = (time.time() - start) / 3600
         if code == 0:

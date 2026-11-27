@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-WikiMasters : applique la règle « un seul tag par carte » (GUERRE excepté) aux cartes déjà taguées.
+WikiMasters : applique la règle « un seul tag par carte » (GUERRE et Animée exceptés) aux cartes déjà taguées.
 
 Une carte qui a un thème (ou un tag à toi) ET un palier de prix ou un tag "Tri" perd le palier
 et le Tri : ton tag reste. Les cas qui demandent un choix de ta part sont seulement listés :
   - plusieurs thèmes ou tags à toi sur la même carte ;
   - un tag "Tri" et un palier sur une carte sans thème (le prochain passage des paliers règle ça).
-GUERRE (partie Bataille) n'est jamais touché.
+GUERRE (partie Bataille) et Animée ne sont jamais touchés.
 
 Par défaut en DRY-RUN : rien n'est modifié, un CSV est produit dans exports/.
 
@@ -19,8 +19,8 @@ Voir README.md pour la configuration (.env).
 import argparse
 import sys
 
-from wikimasters_common import (DEFAULT_TIERS, TAG_DISCARD, TAG_GUERRE, TAG_NO_SALES, ServerError, add_common_args,
-                                card_name, connect, tag_ids_of, tier_tag_name, write_csv)
+from wikimasters_common import (DEFAULT_TIERS, ServerError, TAG_DISCARD, TAG_NO_SALES, add_common_args, card_name,
+                                connect, free_tag_ids, tag_ids_of, tier_tag_name, write_csv)
 
 BATCH = 50  # cartes par requête de retrait groupé
 
@@ -34,8 +34,7 @@ def main():
     wm = connect(args.delay, args.auto_refresh)
     tri = {i for i in (wm.find_tag_id(TAG_DISCARD), wm.find_tag_id(TAG_NO_SALES)) if i}
     prix = {i for i in (wm.find_tag_id(tier_tag_name(float(t))) for t in DEFAULT_TIERS.split(",")) if i}
-    guerre = wm.find_tag_id(TAG_GUERRE)
-    free = {guerre} if guerre else set()
+    free = free_tag_ids(wm)
     managed = tri | prix
     print(f"Mode : {'APPLY' if args.apply else 'DRY-RUN'} | raretés {args.rarities}\n")
 

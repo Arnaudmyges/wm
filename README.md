@@ -6,6 +6,8 @@ Scripts qui posent des tags sur les cartes de ta collection [WikiMasters](https:
 - **paliers de prix** `Prix 0075+`, `Prix 0150+`, `Prix 0300+`, `Prix 0600+`, `Prix 2400+`, `Prix 4800+` sur les cartes qui valent cher. Une carte ne garde que son palier le plus haut : quand elle change de palier, l'ancien tag est retiré ;
 - **`Tri · jamais vendu`** sur les cartes qui n'ont encore aucune vente sur le marché. Le tag est retiré dès que la carte se vend.
 
+Et, quel que soit le prix, **`Animée`** sur les cartes dont l'image est un GIF animé : elles se vendent souvent plus cher.
+
 Ils ne font que poser et retirer ces tags. Ils ne vendent, ne recyclent et n'échangent jamais rien : c'est toi qui décides ensuite dans le jeu, en filtrant par tag.
 
 > Projet perso, non officiel, sans lien avec WikiMasters. Il utilise ton compte avec ton propre cookie de connexion : à toi de voir si ça te convient. Les scripts font **au plus 5 requêtes par minute, tous scripts confondus**, pour ne pas charger le site.
@@ -84,7 +86,7 @@ Ensuite, le script garde lui-même sa session à jour dans `.wm_session.json`. T
 
 ### 5. Crée les tags
 
-Les tags `Tri · discard`, `Tri · jamais vendu` et les paliers `Prix 0075+`, `Prix 0150+`, `Prix 0300+`, `Prix 0600+`, `Prix 2400+`, `Prix 4800+` doivent exister dans ton compte. Le plus simple : la première fois, ajoute `--create-tags` à la commande, et ils seront créés avec des couleurs déjà choisies. Tu peux aussi les créer à la main dans le jeu.
+Les tags `Tri · discard`, `Tri · jamais vendu`, `Animée` et les paliers `Prix 0075+`, `Prix 0150+`, `Prix 0300+`, `Prix 0600+`, `Prix 2400+`, `Prix 4800+` doivent exister dans ton compte. Le plus simple : la première fois, ajoute `--create-tags` à la commande, et ils seront créés avec des couleurs déjà choisies. Tu peux aussi les créer à la main dans le jeu.
 
 ## Utilisation
 
@@ -95,7 +97,7 @@ python run_wikimasters.py --dry-run --create-tags   # 1re fois : simulation, cr�
 python run_wikimasters.py                           # vrai passage
 ```
 
-`run_wikimasters.py` lance le `Tri · discard`, les paliers puis `Tri · jamais vendu` sur les raretés C, PC et R. Il renouvelle la connexion tout seul et empêche l'ordinateur de se mettre en veille pendant le passage.
+`run_wikimasters.py` lance le `Tri · discard`, les paliers puis `Tri · jamais vendu` sur les raretés C, PC et R, et enfin `Animée` sur toute la collection. Il renouvelle la connexion tout seul et empêche l'ordinateur de se mettre en veille pendant le passage.
 
 Options utiles :
 
@@ -164,9 +166,25 @@ python wikimasters_themes.py --apply --batch 100   # écriture groupée, 100 tag
 
 Les noms des thèmes dans `themes.json` doivent être ceux de tes tags dans le jeu (ou lance une fois avec `--create-tags`).
 
+### Cartes animées
+
+`wikimasters_animated.py` pose `Animée` sur les cartes dont l'image est un GIF animé, toutes raretés confondues, et le retire d'une carte qui ne l'est plus.
+
+```bash
+python wikimasters_animated.py                         # simulation, CSV dans exports/
+python wikimasters_animated.py --apply --create-tags   # 1re fois : crée le tag « Animée »
+```
+
+- **Peu de requêtes** : Supabase renvoie directement les cartes de ta collection dont l'image est un `.gif` (environ 0,7 % des cartes), sans relire la collection page par page.
+- **Un `.gif` n'est pas forcément animé** (logos, cartes géographiques) : chaque GIF est téléchargé une fois chez Wikimedia pour compter ses images, et le résultat est gardé dans `anim_cache.json`. Le téléchargement s'arrête dès que la réponse est sûre.
+- **Un diaporama lent ne compte pas** : il faut qu'au moins une image reste affichée moins d'une seconde. Un GIF qui change d'image toutes les 2 s (comme celui de *Cancer de la thyroïde*) paraît fixe sur la carte. Les vraies animations changent d'image en moins d'une demi-seconde.
+- **Les cartes vidéo** (`.webm`, `.ogv`) ne s'affichent qu'en image fixe dans le jeu : elles ne sont pas taguées.
+- `Animée` **se superpose** aux autres tags, comme `GUERRE` (voir plus bas). Le script le gère seul : un `Animée` posé à la main sur une carte sans GIF animé est retiré.
+- La surveillance (`wikimasters_watch.py`) refait ce passage à chaque lancement (`--no-animated` pour s'en passer).
+
 ### Un seul tag par carte
 
-Toutes les cartes ont **au plus un tag**, sauf `GUERRE` (partie Bataille) qui peut se superposer à n'importe quel autre et que les scripts ne touchent jamais. Ordre de priorité : ton tag posé à la main (thème ou autre), puis `Tri · …`, puis le thème automatique, puis `Prix …`.
+Toutes les cartes ont **au plus un tag**, sauf `GUERRE` (partie Bataille) et `Animée` qui peuvent se superposer à n'importe quel autre. Les autres scripts ne les touchent jamais, et ils ne comptent pas : une carte `Animée` reçoit son thème, son palier ou son `Tri` comme les autres. Ordre de priorité : ton tag posé à la main (thème ou autre), puis `Tri · …`, puis le thème automatique, puis `Prix …`.
 
 - Les scripts (`discard`, `tiers`, `no_sales`, `watch`, `themes`) **n'ajoutent rien** à une carte qui a déjà un autre tag.
 - Les tags `Tri` et `Prix` se remplacent entre eux (une carte qui change de prix change de palier ou de Tri). Un thème automatique remplace le palier de prix de la carte, mais pas un `Tri`.
@@ -180,7 +198,7 @@ python wikimasters_clean.py --apply                # nettoyage complet (retraits
 
 ## Sur un serveur : surveillance continue
 
-`wikimasters_watch.py` ne traite que les cartes obtenues depuis son dernier passage (packs, récompenses…). Chacune reçoit directement `Tri · discard`, son palier ou `Tri · jamais vendu`, avec les mêmes protections que les autres scripts. Lancé toutes les heures, il tague les nouvelles cartes peu après leur arrivée, en quelques requêtes seulement.
+`wikimasters_watch.py` ne traite que les cartes obtenues depuis son dernier passage (packs, récompenses…). Chacune reçoit directement `Tri · discard`, son palier ou `Tri · jamais vendu`, avec les mêmes protections que les autres scripts. Lancé toutes les heures, il tague les nouvelles cartes peu après leur arrivée, en quelques requêtes seulement. Il met ensuite à jour `Animée` sur toute la collection (voir [Cartes animées](#cartes-animées)).
 
 ```bash
 python wikimasters_watch.py                                   # simulation, cartes des dernières 24 h au 1er passage
@@ -240,10 +258,11 @@ Chaque passage écrit un CSV dans `exports/` (séparateur `;`, s'ouvre dans Exce
 
 | Fichier | Rôle |
 |---|---|
-| `run_wikimasters.py` | lanceur : `Tri · discard`, paliers, `Tri · jamais vendu`, anti-veille |
+| `run_wikimasters.py` | lanceur : `Tri · discard`, paliers, `Tri · jamais vendu`, `Animée`, anti-veille |
 | `wikimasters_discard.py` | tag `Tri · discard` des cartes bon marché |
 | `wikimasters_tiers.py` | tags de palier de prix |
 | `wikimasters_no_sales.py` | tag `Tri · jamais vendu` des cartes sans vente |
+| `wikimasters_animated.py` | tag `Animée` des cartes dont l'image est un GIF animé |
 | `wikimasters_themes.py` | tags de thème (Personnalités, Lieux, Médias…) des cartes SR, UR, L, d'après leur description |
 | `wikimasters_clean.py` | applique « un seul tag par carte » aux cartes déjà taguées (retire palier et Tri en trop) |
 | `themes.json` | règles de classement par thème, modifiables |
@@ -251,7 +270,7 @@ Chaque passage écrit un CSV dans `exports/` (séparateur `;`, s'ouvre dans Exce
 | `deploy/` | unités systemd pour un serveur |
 | `wikimasters_common.py` | code partagé : connexion, cache des prix, appels au site |
 | `.env` | ta configuration (secrète, non versionnée) |
-| `.wm_session.json`, `.wm_rate`, `price_cache.json`, `watch_state.json`, `no_sales_state.json`, `exports/` | créés par les scripts, non versionnés |
+| `.wm_session.json`, `.wm_rate`, `price_cache.json`, `anim_cache.json`, `watch_state.json`, `no_sales_state.json`, `exports/` | créés par les scripts, non versionnés |
 
 ## Licence
 

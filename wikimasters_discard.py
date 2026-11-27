@@ -7,7 +7,7 @@ Par défaut en DRY-RUN : rien n'est modifié, un CSV est produit dans exports/.
 Les favoris, les shiny et les cartes en cours d'échange ne sont jamais tagués.
 Les cartes sans aucune vente ne sont jamais taguées "Tri · discard" : c'est le rôle
 de wikimasters_no_sales.py, qui leur pose le tag "Tri · jamais vendu".
-Un seul tag par carte (GUERRE excepté) : une carte déjà dans un autre tag (thème, palier de prix...)
+Un seul tag par carte (GUERRE et Animée exceptés) : une carte déjà dans un autre tag (thème, palier de prix...)
 n'est pas taguée.
 
   python wikimasters_discard.py                          # dry-run, seuil 14, raretés C,PC,R
@@ -21,8 +21,8 @@ Voir README.md pour la configuration (.env).
 import argparse
 import sys
 
-from wikimasters_common import (COLOR_DISCARD, TAG_DISCARD, TAG_GUERRE, ServerError, add_common_args, card_name,
-                                connect, exclusivity, has_tag, open_price_cache, write_csv)
+from wikimasters_common import (COLOR_DISCARD, ServerError, TAG_DISCARD, add_common_args, card_name, connect,
+                                exclusivity, free_tag_ids, has_tag, open_price_cache, write_csv)
 
 
 def main():
@@ -40,8 +40,7 @@ def main():
     wm = connect(args.delay, args.auto_refresh)
     tag_id = wm.tag_id(args.tag, create=args.create_tags, color=COLOR_DISCARD)
     print(f"Tag '{args.tag}' -> {tag_id}")
-    guerre = wm.find_tag_id(TAG_GUERRE)
-    free = {guerre} if guerre else set()
+    free = free_tag_ids(wm)
     print(f"Mode : {'APPLY' if args.apply else 'DRY-RUN'} | seuil <= {args.threshold:g} | raretés {args.rarities}\n")
 
     price_cache = open_price_cache(args.cache_ttl)

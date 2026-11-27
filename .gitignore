@@ -23,3 +23,7 @@ wikimasters_*.csv
 __pycache__/
 .venv/
 venv/
+
+# cache des images animées (wikimasters_animated.py)
+anim_cache.json
+anim_cache.tmp

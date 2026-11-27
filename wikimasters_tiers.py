@@ -5,7 +5,7 @@ du marché atteint un seuil (par défaut 75, 150, 300, 600, 2400, 4800). Seul le
 le plus haut atteint est gardé : une carte à 200 reçoit "150+", et un ancien tag
 de palier ("75+") est retiré quand la carte change de palier, de même qu'un tag "Tri"
 périmé (la carte a maintenant un prix).
-Un seul tag par carte (GUERRE excepté) : une carte déjà dans un autre tag (thème, tag perso)
+Un seul tag par carte (GUERRE et Animée exceptés) : une carte déjà dans un autre tag (thème, tag perso)
 est ignorée, ses tags ne sont jamais touchés.
 
 Par défaut en DRY-RUN : rien n'est modifié, un CSV est produit dans exports/.
@@ -21,8 +21,8 @@ Voir README.md pour la configuration (.env).
 import argparse
 import sys
 
-from wikimasters_common import (DEFAULT_TIERS, TAG_DISCARD, TAG_GUERRE, TAG_NO_SALES, TIER_COLORS, TIER_TAG_FORMAT,
-                                ServerError, add_common_args, card_name, connect, exclusivity, open_price_cache,
+from wikimasters_common import (DEFAULT_TIERS, ServerError, TAG_DISCARD, TAG_NO_SALES, TIER_COLORS, TIER_TAG_FORMAT,
+                                add_common_args, card_name, connect, exclusivity, free_tag_ids, open_price_cache,
                                 tier_tag_name, write_csv)
 
 
@@ -64,8 +64,7 @@ def main():
         found = wm.find_tag_id(name)
         if found:
             managed.add(found)
-    guerre = wm.find_tag_id(TAG_GUERRE)
-    free = {guerre} if guerre else set()
+    free = free_tag_ids(wm)
 
     price_cache = open_price_cache(args.cache_ttl)
     rows, tagged, errors, fetched, from_cache, not_cached, removed = [], 0, 0, 0, 0, 0, 0
