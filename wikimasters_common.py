@@ -766,8 +766,27 @@ class WikiMasters:
 
 # ---------------------------------------------------------------- notifications
 
+NTFY_MAX_BYTES = 4000  # ntfy refuse un message de plus de 4096 octets (« attachments not allowed »)
+DISCORD_MAX_CHARS = 2000  # limite d'un message Discord
+
+
+def fit_lines(text, limit, size=len):
+    """Garde les premières lignes entières de text tant que size(résultat) <= limit, puis ajoute
+    « … et N autre(s) ». size mesure en caractères (Discord) ou en octets (ntfy)."""
+    if size(text) <= limit:
+        return text
+    lines = text.split("\n")
+    for keep in range(len(lines) - 1, -1, -1):
+        rest = len(lines) - keep
+        cut = "\n".join(lines[:keep] + [f"… et {rest} autre{'s' if rest > 1 else ''}"])
+        if size(cut) <= limit:
+            return cut
+    return text[:max(0, limit - 1)] + "…"  # une seule ligne trop longue (ne passe que par Discord, en caractères)
+
+
 def notify(title, body, priority=3, tags=()):
-    """Envoie un message à ntfy et/ou Discord selon .env ; une erreur d'envoi est affichée, jamais levée."""
+    """Envoie un message à ntfy et/ou Discord selon .env ; une erreur d'envoi est affichée, jamais levée.
+    Un résumé trop long est coupé au bout d'une ligne entière : mettre les lignes importantes en tête."""
     server, topic = os.environ.get("NTFY_SERVER"), os.environ.get("NTFY_TOPIC")
     if server and topic:
         headers = {"User-Agent": USER_AGENT}
@@ -776,7 +795,8 @@ def notify(title, body, priority=3, tags=()):
         try:
             # publication JSON : titre et accents passent sans encodage d'en-tête
             r = requests.post(server.rstrip("/"), json={
-                "topic": topic, "title": title, "message": body[:4000],
+                "topic": topic, "title": title,
+                "message": fit_lines(body, NTFY_MAX_BYTES, lambda s: len(s.encode("utf-8"))),
                 "priority": priority, "tags": list(tags),
             }, headers=headers, timeout=20)
             if r.status_code >= 300:
@@ -785,9 +805,7 @@ def notify(title, body, priority=3, tags=()):
             print(f"ntfy injoignable : {type(e).__name__}")
     webhook = os.environ.get("DISCORD_WEBHOOK_URL")
     if webhook:
-        content = f"**{title}**\n{body}"
-        if len(content) > 2000:  # limite d'un message Discord
-            content = content[:1990] + "\n…"
+        content = fit_lines(f"**{title}**\n{body}", DISCORD_MAX_CHARS)
         try:
             r = requests.post(webhook, json={"content": content, "allowed_mentions": {"parse": []}},
                               headers={"User-Agent": USER_AGENT}, timeout=20)
