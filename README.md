@@ -2,7 +2,7 @@
 
 Scripts qui posent des tags sur les cartes de ta collection [WikiMasters](https://www.wiki-masters.com) selon leur prix moyen sur le marché :
 
-- **`Tri · discard`** sur les cartes qui ne valent presque rien, pour les recycler : moins de 15 pour les C, PC et R, moins de 75 (le premier palier) pour les SR, UR et L ;
+- **`Tri · discard`** sur les cartes qui ne valent presque rien, pour les recycler : par défaut, moins de 75 (le premier palier), quelle que soit la rareté ;
 - **paliers de prix** `Prix 0075+`, `Prix 0150+`, `Prix 0300+`, `Prix 0600+`, `Prix 2400+`, `Prix 4800+` sur les cartes qui valent cher. Une carte ne garde que son palier le plus haut : quand elle change de palier, l'ancien tag est retiré ;
 - **`Tri · jamais vendu`** sur les cartes qui n'ont encore aucune vente sur le marché. Le tag est retiré dès que la carte se vend.
 
@@ -97,7 +97,7 @@ python run_wikimasters.py --dry-run --create-tags   # 1re fois : simulation, cr�
 python run_wikimasters.py                           # vrai passage
 ```
 
-`run_wikimasters.py` lance d'abord le [tri par thème](#tri-par-thème) des SR, UR et L, puis le `Tri · discard`, les paliers et `Tri · jamais vendu` sur toutes les raretés (C, PC, R, SR, UR, L), et enfin `Animée`. Une carte qui a déjà un tag ne reçoit rien de plus (voir [Un seul tag par carte](#un-seul-tag-par-carte)). Il renouvelle la connexion tout seul et empêche l'ordinateur de se mettre en veille pendant le passage.
+`run_wikimasters.py` lance d'abord le [tri par thème](#tri-par-thème), puis le `Tri · discard`, les paliers et `Tri · jamais vendu`, et enfin `Animée`, sur toutes les raretés (C, PC, R, SR, UR, L). Une carte qui a déjà un tag ne reçoit rien de plus (voir [Un seul tag par carte](#un-seul-tag-par-carte)). Il renouvelle la connexion tout seul et empêche l'ordinateur de se mettre en veille pendant le passage.
 
 Options utiles :
 
@@ -105,8 +105,7 @@ Options utiles :
 |---|---|
 | `--dry-run` | simulation, rien n'est modifié |
 | `--rarities R` | raretés traitées (défaut toutes : `C,PC,R,SR,UR,L`) |
-| `--threshold 5` | `Tri · discard` des C, PC et R si le prix moyen est inférieur ou égal à 5 (défaut 14, donc moins de 15) |
-| `--threshold-high 50` | même chose pour les SR, UR et L (défaut 74, donc moins de 75) |
+| `--threshold 14` | `Tri · discard` si le prix moyen est inférieur ou égal à 14 (défaut 74, donc moins de 75) |
 | `--only themes` / `discard` / `tiers` / `no-sales` / `animated` | une seule des étapes |
 | `--cache-ttl 72` | réutilise les prix de moins de 72 h au lieu de 48 h |
 | `--create-tags` | crée les tags manquants |
@@ -158,13 +157,13 @@ python wikimasters_themes.py --apply --limit 2     # test réel sur 2 cartes
 python wikimasters_themes.py --apply --batch 100   # écriture groupée, 100 tags par requête
 ```
 
-- Il ne traite par défaut que les raretés **SR, UR et L** (`--rarities` pour changer). Les C, PC et R sont à trier toi-même : ce que tu y poses à la main n'est jamais touché.
+- Il traite par défaut **toutes les raretés** (`--rarities` pour en choisir). Ce que tu as posé à la main n'est jamais touché.
 - **Le thème gagne** sur les tags des scripts de prix : il remplace un palier `Prix …` ou un `Tri · …`. Il ne touche jamais une carte qui a déjà un thème ou un tag à toi. Une carte reconnue par plusieurs thèmes reçoit le premier de `themes.json`.
-- Il passe en premier dans `run_wikimasters.py`, et la surveillance classe de la même façon les nouvelles SR, UR et L, sans demander leur prix (`--no-themes` pour s'en passer).
+- Il passe en premier dans `run_wikimasters.py`, et la surveillance classe de la même façon les nouvelles cartes, sans demander leur prix (`--no-themes` pour s'en passer).
 - Le rapport compare les règles à tes cartes déjà classées : combien sont retrouvées, lesquelles sont ratées. À lire avant `--apply`.
 - Une carte qu'aucune règle ne reconnaît reste sans thème. Le rapport liste les débuts de description les plus fréquents sans règle : c'est la liste de ce qu'il reste à ajouter dans `themes.json`.
 - `--batch 100` envoie plusieurs tags par requête, ce qui évite des heures d'écriture. Teste-le d'abord avec `--limit 2` ; si le site refuse le lot, le script retombe sur l'écriture une par une.
-- La lecture des raretés SR, UR et L prend quelques minutes (50 cartes par page, 5 requêtes par minute).
+- La lecture de la collection prend environ 30 min pour 7000 cartes (50 cartes par page, 5 requêtes par minute).
 
 Les noms des thèmes dans `themes.json` doivent être ceux de tes tags dans le jeu (ou lance une fois avec `--create-tags`).
 
@@ -200,7 +199,7 @@ python wikimasters_clean.py --apply                # nettoyage complet (retraits
 
 ## Sur un serveur : surveillance continue
 
-`wikimasters_watch.py` ne traite que les cartes obtenues depuis son dernier passage (packs, récompenses…). Une SR, UR ou L reconnue par `themes.json` reçoit son thème, sans requête de prix. Les autres reçoivent directement `Tri · discard`, leur palier ou `Tri · jamais vendu`, avec les mêmes protections que les autres scripts. Lancé toutes les heures, il tague les nouvelles cartes peu après leur arrivée. Il lui faut une requête de prix par carte non classée par thème, et les tags sont posés par lots de 50 en une seule requête (`--batch` pour changer, `--batch 1` pour écrire carte par carte ; si le site refuse un lot, il retombe sur l'écriture carte par carte). Au plafond de 5 requêtes par minute, ça fait près de 300 cartes par heure, de quoi suivre un compte PRO qui ouvre tous ses paquets (environ 100 cartes par heure). Il met ensuite à jour `Animée` sur toute la collection (voir [Cartes animées](#cartes-animées)).
+`wikimasters_watch.py` ne traite que les cartes obtenues depuis son dernier passage (packs, récompenses…). Une carte reconnue par `themes.json` reçoit son thème, sans requête de prix. Les autres reçoivent directement `Tri · discard`, leur palier ou `Tri · jamais vendu`, avec les mêmes protections que les autres scripts. Lancé toutes les heures, il tague les nouvelles cartes peu après leur arrivée. Il lui faut une requête de prix par carte non classée par thème, et les tags sont posés par lots de 50 en une seule requête (`--batch` pour changer, `--batch 1` pour écrire carte par carte ; si le site refuse un lot, il retombe sur l'écriture carte par carte). Au plafond de 5 requêtes par minute, ça fait près de 300 cartes par heure, de quoi suivre un compte PRO qui ouvre tous ses paquets (environ 100 cartes par heure). Il met ensuite à jour `Animée` sur toute la collection (voir [Cartes animées](#cartes-animées)).
 
 ```bash
 python wikimasters_watch.py                                   # simulation, cartes des dernières 24 h au 1er passage
@@ -265,7 +264,7 @@ Chaque passage écrit un CSV dans `exports/` (séparateur `;`, s'ouvre dans Exce
 | `wikimasters_tiers.py` | tags de palier de prix |
 | `wikimasters_no_sales.py` | tag `Tri · jamais vendu` des cartes sans vente |
 | `wikimasters_animated.py` | tag `Animée` des cartes dont l'image est un GIF animé |
-| `wikimasters_themes.py` | tags de thème (Personnalités, Lieux, Médias…) des cartes SR, UR, L, d'après leur description ; ils gagnent sur Tri et Prix |
+| `wikimasters_themes.py` | tags de thème (Personnalités, Lieux, Médias…) d'après la description des cartes ; ils gagnent sur Tri et Prix |
 | `wikimasters_clean.py` | applique « un seul tag par carte » aux cartes déjà taguées (retire palier et Tri en trop) |
 | `themes.json` | règles de classement par thème, modifiables |
 | `wikimasters_watch.py` | tags des cartes obtenues depuis le dernier passage, avec notifications |
