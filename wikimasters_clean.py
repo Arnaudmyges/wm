@@ -19,15 +19,15 @@ Voir README.md pour la configuration (.env).
 import argparse
 import sys
 
-from wikimasters_common import (DEFAULT_TIERS, ServerError, TAG_DISCARD, TAG_NO_SALES, add_common_args, card_name,
-                                connect, free_tag_ids, tag_ids_of, tier_tag_name, write_csv)
+from wikimasters_common import (ALL_RARITIES, DEFAULT_TIERS, ServerError, TAG_DISCARD, TAG_NO_SALES, add_common_args,
+                                card_name, connect, free_tag_ids, tag_ids_of, tier_tag_name, write_csv)
 
 BATCH = 50  # cartes par requête de retrait groupé
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--rarities", default="C,PC,R,SR,UR,L", help="raretés lues (défaut toutes : C,PC,R,SR,UR,L)")
+    ap.add_argument("--rarities", default=ALL_RARITIES, help=f"raretés lues (défaut toutes : {ALL_RARITIES})")
     add_common_args(ap)
     args = ap.parse_args()
 

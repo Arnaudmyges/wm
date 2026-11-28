@@ -10,10 +10,11 @@ est ignorée, ses tags ne sont jamais touchés.
 
 Par défaut en DRY-RUN : rien n'est modifié, un CSV est produit dans exports/.
 
-  python wikimasters_tiers.py --rarities R                         # dry-run, paliers 75 à 4800
+  python wikimasters_tiers.py                                      # dry-run, toutes raretés, paliers 75 à 4800
+  python wikimasters_tiers.py --rarities R                         # rares seulement
   python wikimasters_tiers.py --rarities R --tiers 50,100,500      # autres paliers
   python wikimasters_tiers.py --rarities R --tag-format "val{seuil}"  # tags "val75", "val150"... (défaut "Prix {seuil:0>4}+")
-  python wikimasters_tiers.py --rarities C,PC,R --cache-only       # prix du cache seulement, aucune requête de prix
+  python wikimasters_tiers.py --cache-only                         # prix du cache seulement, aucune requête de prix
   python wikimasters_tiers.py --rarities R --apply --limit 1       # test réel sur 1 carte
 
 Voir README.md pour la configuration (.env).
@@ -21,14 +22,14 @@ Voir README.md pour la configuration (.env).
 import argparse
 import sys
 
-from wikimasters_common import (DEFAULT_TIERS, ServerError, TAG_DISCARD, TAG_NO_SALES, TIER_COLORS, TIER_TAG_FORMAT,
-                                add_common_args, card_name, connect, exclusivity, free_tag_ids, open_price_cache,
-                                tier_tag_name, write_csv)
+from wikimasters_common import (ALL_RARITIES, DEFAULT_TIERS, ServerError, TAG_DISCARD, TAG_NO_SALES, TIER_COLORS,
+                                TIER_TAG_FORMAT, add_common_args, card_name, connect, exclusivity, free_tag_ids,
+                                open_price_cache, tier_tag_name, write_csv)
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--rarities", required=True, help="raretés ciblées, ex. C,PC,R")
+    ap.add_argument("--rarities", default=ALL_RARITIES, help=f"raretés ciblées (défaut toutes : {ALL_RARITIES})")
     ap.add_argument("--tiers", default=DEFAULT_TIERS,
                     help="paliers de prix (défaut 75,150,300,600,2400,4800)")
     ap.add_argument("--max-price", type=float, default=10000,

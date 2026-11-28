@@ -10,7 +10,7 @@ de wikimasters_no_sales.py, qui leur pose le tag "Tri · jamais vendu".
 Un seul tag par carte (GUERRE et Animée exceptés) : une carte déjà dans un autre tag (thème, palier de prix...)
 n'est pas taguée.
 
-  python wikimasters_discard.py                          # dry-run, seuil 14, raretés C,PC,R
+  python wikimasters_discard.py                          # dry-run, seuil 14, toutes raretés
   python wikimasters_discard.py --threshold 3            # autre seuil
   python wikimasters_discard.py --rarities R --max-cards 0  # toutes les rares
   python wikimasters_discard.py --apply --limit 1        # test réel sur 1 carte
@@ -21,14 +21,14 @@ Voir README.md pour la configuration (.env).
 import argparse
 import sys
 
-from wikimasters_common import (COLOR_DISCARD, ServerError, TAG_DISCARD, add_common_args, card_name, connect,
-                                exclusivity, free_tag_ids, has_tag, open_price_cache, write_csv)
+from wikimasters_common import (ALL_RARITIES, COLOR_DISCARD, ServerError, TAG_DISCARD, add_common_args, card_name,
+                                connect, exclusivity, free_tag_ids, has_tag, open_price_cache, write_csv)
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--threshold", type=float, default=14, help="tag si prix moyen <= seuil (défaut 14)")
-    ap.add_argument("--rarities", default="C,PC,R", help="raretés ciblées (défaut C,PC,R)")
+    ap.add_argument("--rarities", default=ALL_RARITIES, help=f"raretés ciblées (défaut toutes : {ALL_RARITIES})")
     ap.add_argument("--tag", default=TAG_DISCARD, help=f"nom du tag (défaut '{TAG_DISCARD}')")
     ap.add_argument("--include-shiny", action="store_true", help="ne protège pas les shiny")
     ap.add_argument("--max-cards", type=int, default=50,

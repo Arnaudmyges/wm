@@ -29,9 +29,9 @@ import sys
 from datetime import datetime, timedelta, timezone
 
 from wikimasters_animated import sync_animated
-from wikimasters_common import (COLOR_DISCARD, COLOR_NO_SALES, DATA_DIR, DEFAULT_TIERS, NotFound, ServerError,
-                                TAG_ANIMATED, TAG_DISCARD, TAG_NO_SALES, TIER_COLORS, add_common_args, connect,
-                                exclusivity, free_tag_ids, has_tag, notify, sale_status, tier_tag_name)
+from wikimasters_common import (ALL_RARITIES, COLOR_DISCARD, COLOR_NO_SALES, DATA_DIR, DEFAULT_TIERS, NotFound,
+                                ServerError, TAG_ANIMATED, TAG_DISCARD, TAG_NO_SALES, TIER_COLORS, add_common_args,
+                                connect, exclusivity, free_tag_ids, has_tag, notify, sale_status, tier_tag_name)
 
 STATE_FILE = DATA_DIR / "watch_state.json"
 
@@ -231,7 +231,7 @@ def run(args):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--rarities", default="C,PC,R", help="raretés traitées (défaut C,PC,R)")
+    ap.add_argument("--rarities", default=ALL_RARITIES, help=f"raretés traitées (défaut toutes : {ALL_RARITIES})")
     ap.add_argument("--threshold", type=float, default=14, help="discard si prix moyen <= seuil (défaut 14)")
     ap.add_argument("--tiers", default=DEFAULT_TIERS, help="paliers de prix (défaut 75,150,300,600,2400,4800)")
     ap.add_argument("--max-price", type=float, default=10000,

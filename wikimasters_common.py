@@ -49,6 +49,7 @@ TAG_DISCARD = "Tri · discard"
 TAG_NO_SALES = "Tri · jamais vendu"
 TIER_TAG_FORMAT = "Prix {seuil:0>4}+"  # {seuil} = valeur du palier : 75 -> "Prix 0075+"
 DEFAULT_TIERS = "75,150,300,600,2400,4800"
+ALL_RARITIES = "C,PC,R,SR,UR,L"  # raretés traitées par défaut (prix, Tri, surveillance, nettoyage)
 TAG_GUERRE = "GUERRE"  # partie Bataille du jeu : se superpose aux autres tags, jamais touché
 # carte dont l'image est un GIF animé : se superpose aux autres tags, posé et retiré par wikimasters_animated.py
 TAG_ANIMATED = "Animée"

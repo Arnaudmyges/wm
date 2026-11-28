@@ -5,7 +5,7 @@ mêmes raretés, puis tag "Animée" sur toute la collection, avec renouvellement
 auto du token. La mise en veille de l'ordinateur est bloquée tant que ça tourne
 (Linux, macOS, Windows).
 
-  python run_wikimasters.py                         # vrai passage : C,PC,R, discard < 15
+  python run_wikimasters.py                         # vrai passage : toutes raretés, discard < 15
   python run_wikimasters.py --dry-run               # simulation, rien n'est modifié
   python run_wikimasters.py --rarities R --threshold 5
   python run_wikimasters.py --only tiers            # paliers seulement
@@ -22,7 +22,7 @@ import subprocess
 import sys
 import time
 
-from wikimasters_common import BASE_DIR, load_env, notify, setup_console
+from wikimasters_common import ALL_RARITIES, BASE_DIR, load_env, notify, setup_console
 
 # boucle qui s'arrête quand le lanceur disparaît, même tué brutalement
 WATCH_PARENT = ("import os,sys,time\np=int(sys.argv[1])\ntry:\n while True:\n  os.kill(p,0)\n  time.sleep(5)\n"
@@ -72,7 +72,7 @@ def run(script, *args):
 def main():
     setup_console()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--rarities", default="C,PC,R", help="raretés traitées (défaut C,PC,R)")
+    ap.add_argument("--rarities", default=ALL_RARITIES, help=f"raretés traitées (défaut toutes : {ALL_RARITIES})")
     ap.add_argument("--threshold", type=float, default=14, help="seuil discard : prix moyen <= seuil (défaut 14)")
     ap.add_argument("--dry-run", action="store_true", help="simulation : aucun tag modifié")
     ap.add_argument("--only", choices=["discard", "tiers", "no-sales", "animated"], help="ne lance qu'une des étapes")

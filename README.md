@@ -97,14 +97,14 @@ python run_wikimasters.py --dry-run --create-tags   # 1re fois : simulation, cr�
 python run_wikimasters.py                           # vrai passage
 ```
 
-`run_wikimasters.py` lance le `Tri · discard`, les paliers puis `Tri · jamais vendu` sur les raretés C, PC et R, et enfin `Animée` sur toute la collection. Il renouvelle la connexion tout seul et empêche l'ordinateur de se mettre en veille pendant le passage.
+`run_wikimasters.py` lance le `Tri · discard`, les paliers puis `Tri · jamais vendu`, et enfin `Animée`, sur toutes les raretés (C, PC, R, SR, UR, L). Une carte qui a déjà un tag ne reçoit rien de plus (voir [Un seul tag par carte](#un-seul-tag-par-carte)). Il renouvelle la connexion tout seul et empêche l'ordinateur de se mettre en veille pendant le passage.
 
 Options utiles :
 
 | Option | Effet |
 |---|---|
 | `--dry-run` | simulation, rien n'est modifié |
-| `--rarities R` | raretés traitées (défaut `C,PC,R`) |
+| `--rarities R` | raretés traitées (défaut toutes : `C,PC,R,SR,UR,L`) |
 | `--threshold 5` | `Tri · discard` si le prix moyen est inférieur ou égal à 5 (défaut 14, donc moins de 15) |
 | `--only discard` / `tiers` / `no-sales` | une seule des étapes |
 | `--cache-ttl 72` | réutilise les prix de moins de 72 h au lieu de 48 h |
@@ -137,11 +137,11 @@ Pour un réglage plus fin, chaque script se lance seul. Ils sont en simulation t
 python wikimasters_discard.py --rarities C,PC --threshold 3 --max-cards 0
 python wikimasters_discard.py --apply --limit 1                  # vrai test sur une seule carte
 python wikimasters_tiers.py --rarities R --tiers 50,100,500      # autres paliers
-python wikimasters_tiers.py --rarities C,PC,R --cache-only       # sans redemander les prix
+python wikimasters_tiers.py --cache-only                         # sans redemander les prix
 python wikimasters_no_sales.py --max-cards 0                     # tag « Tri · jamais vendu », reprend où il s'est arrêté
 ```
 
-`--help` sur chaque script liste toutes les options. Par défaut, chaque script ne demande que 50 prix au site par exécution (`--max-cards 0` pour tout faire), et s'arrête quand le jeton de connexion expire, au bout d'une heure au plus (`--auto-refresh` pour le renouveler).
+`--help` sur chaque script liste toutes les options. Tous traitent par défaut toutes les raretés (`--rarities` pour en choisir). Par défaut, chaque script ne demande que 50 prix au site par exécution (`--max-cards 0` pour tout faire), et s'arrête quand le jeton de connexion expire, au bout d'une heure au plus (`--auto-refresh` pour le renouveler).
 
 `wikimasters_no_sales.py` garde le résultat de chaque carte dans `no_sales_state.json` : un passage interrompu reprend la suite, une carte vendue n'est plus redemandée et une carte sans vente est revérifiée après 7 jours (`--recheck-days`). Il ne demande aucun prix pour une carte qui a déjà un autre tag, et lui retire `Tri · jamais vendu` si elle l'avait.
 
