@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """
 WikiMasters : traite les cartes obtenues depuis le dernier passage (packs,
-récompenses...). Chacune reçoit, selon son prix moyen du marché :
-  - "Tri · discard" si prix <= seuil (jamais sur favoris, shiny, échanges en cours) ;
+récompenses...). Une SR, UR ou L reconnue par themes.json reçoit d'abord son thème, sans
+demande de prix : le thème gagne. Les autres reçoivent, selon leur prix moyen du marché :
+  - "Tri · discard" si prix <= seuil : 14 pour C, PC, R, 74 pour SR, UR, L (jamais sur favoris,
+    shiny, échanges en cours) ;
   - son palier de prix ("Prix 0075+" ... "Prix 4800+") ;
   - "Tri · jamais vendu" si elle n'a encore aucune vente.
-Un seul tag par carte (GUERRE et Animée exceptés) : ces tags se remplacent entre eux, et une carte déjà dans un
-autre tag (thème, tag perso) n'est pas touchée.
+Un seul tag par carte (GUERRE et Animée exceptés) : Tri et paliers se remplacent entre eux, un thème les
+remplace, et une carte déjà dans un autre tag (thème, tag perso) n'est pas touchée.
 Ensuite, le tag "Animée" est mis à jour sur toute la collection (voir wikimasters_animated.py) :
 quelques requêtes seulement, il se superpose aux autres tags.
 Un résumé est envoyé sur ntfy et/ou Discord (voir README.md).
@@ -29,9 +31,11 @@ import sys
 from datetime import datetime, timedelta, timezone
 
 from wikimasters_animated import sync_animated
-from wikimasters_common import (ALL_RARITIES, COLOR_DISCARD, COLOR_NO_SALES, DATA_DIR, DEFAULT_TIERS, NotFound,
-                                ServerError, TAG_ANIMATED, TAG_DISCARD, TAG_NO_SALES, TIER_COLORS, add_common_args,
-                                connect, exclusivity, free_tag_ids, has_tag, notify, sale_status, tier_tag_name)
+from wikimasters_common import (ALL_RARITIES, COLOR_DISCARD, COLOR_NO_SALES, DATA_DIR, DEFAULT_TIERS, HIGH_RARITIES,
+                                TAG_ANIMATED, TAG_DISCARD, TAG_NO_SALES, TIER_COLORS, NotFound, ServerError,
+                                add_common_args, add_discard_args, connect, discard_threshold, exclusivity,
+                                free_tag_ids, has_tag, notify, sale_status, tier_tag_name)
+from wikimasters_themes import THEME_COLOR, classify, load_rules
 
 STATE_FILE = DATA_DIR / "watch_state.json"
 
@@ -68,6 +72,15 @@ def run(args):
     # tags que le script peut remplacer (Tri et paliers) ; GUERRE et Animée sont les seuls à pouvoir se superposer
     managed = {discard_tag[1], no_sales_tag[1], *(i for _n, i in tier_tags.values())}
     free = free_tag_ids(wm)
+    # thèmes des SR, UR et L (themes.json) : posés avant tout prix, ils remplacent Tri et paliers
+    rules, theme_tags = {}, {}
+    theme_rarities = HIGH_RARITIES.split(",")
+    if not args.no_themes:
+        try:
+            rules = load_rules()
+        except (OSError, ValueError) as e:
+            print(f"Règles de thème illisibles ({e}) : pas de thème ce passage.")
+        theme_tags = {t: (t, wm.tag_id(t, create=args.create_tags, color=THEME_COLOR)) for t in rules}
 
     since = load_since(args)
     cards = wm.new_cards(since, rarities)
@@ -125,33 +138,42 @@ def run(args):
         uc_id, card_id, r_code = c["id"], c["card_id"], c["snapshot_rarity"]
         name = c.get("snapshot_title") or card_id
         item = {"tags": tags.get(uc_id, [])}
-        try:
-            price, sold = sale_status(wm.sales_summary(card_id), r_code)
-        except NotFound as e:
-            # carte absente du marché : un 404 se répéterait à chaque passage, on passe à la suivante
-            # sans figer la date, sinon toutes les cartes suivantes seraient retraitées chaque heure
-            print(f"[skip ] {r_code:<3}    ?     {name}  (absente du marché : {e})")
-            progress.append([c["obtained_at"], True])
-            continue
-        except ServerError as e:
-            # date figée avant cette carte : elle et les suivantes seront reprises
-            print(f"[error] {r_code:<3}    ?     {name}  (erreur prix : {e})")
-            progress.append([c["obtained_at"], False])
-            errors += 1
-            if errors >= 3:
-                stopped = 3
-                break
-            continue
+        # SR, UR et L : le thème d'après la description gagne sur Tri et Prix, sans demander le prix
+        found = classify((c.get("cards") or {}).get("category"), (c.get("cards") or {}).get("wikipedia_title"),
+                         rules) if rules and r_code in theme_rarities else []
+        theme = found[0] if found else None  # un seul thème par carte : le premier de themes.json
+        price = sold = None
+        if not theme:
+            try:
+                price, sold = sale_status(wm.sales_summary(card_id), r_code)
+            except NotFound as e:
+                # carte absente du marché : un 404 se répéterait à chaque passage, on passe à la suivante
+                # sans figer la date, sinon toutes les cartes suivantes seraient retraitées chaque heure
+                print(f"[skip ] {r_code:<3}    ?     {name}  (absente du marché : {e})")
+                progress.append([c["obtained_at"], True])
+                continue
+            except ServerError as e:
+                # date figée avant cette carte : elle et les suivantes seront reprises
+                print(f"[error] {r_code:<3}    ?     {name}  (erreur prix : {e})")
+                progress.append([c["obtained_at"], False])
+                errors += 1
+                if errors >= 3:
+                    stopped = 3
+                    break
+                continue
 
-        # le tag voulu (un seul par carte : Tri ou palier) et son libellé
+        # le tag voulu (un seul par carte : thème, Tri ou palier) et son libellé
         wanted, wanted_label = None, ""
-        if sold is False:
+        threshold = discard_threshold(r_code, args.threshold, args.threshold_high)
+        if theme:
+            wanted, wanted_label = theme_tags[theme], theme
+        elif sold is False:
             wanted, wanted_label = no_sales_tag, "jamais vendu"
         elif price is None:
             pass  # indéterminée : 5 ventes récentes, toutes d'une autre rareté
         elif args.max_price and price > args.max_price:
             pass  # moyenne aberrante : ni palier ni discard
-        elif price <= args.threshold:
+        elif price <= threshold:
             protected = c.get("starred") or (c.get("is_shiny") and not args.include_shiny) \
                 or uc_id in pending or card_id in pending
             if not protected:
@@ -215,7 +237,8 @@ def run(args):
         # paliers d'abord, du plus cher au moins cher, puis jamais vendu, puis discard
         order = {"jamais vendu": 1, "discard": 2, "vendue": 3}
         for name, r_code, price, label in sorted(done, key=lambda d: (order.get(d[3], 0), -(d[2] or 0))):
-            icon = {"discard": "🗑️", "jamais vendu": "❔", "vendue": "✅"}.get(label, "💰")
+            icon = {"discard": "🗑️", "jamais vendu": "❔", "vendue": "✅"}.get(
+                label, "🏷️" if label in theme_tags else "💰")
             lines.append(f"{icon} {name} ({r_code}) : {price if price is not None else '-'} → {label}")
         lines += [f"🎞️ {name} ({r_code}) → {TAG_ANIMATED}" for name, r_code in anim_added]
         lines += [f"🎞️ {name} ({r_code}) : n'est plus animée" for name, r_code in anim_removed]
@@ -232,7 +255,7 @@ def run(args):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--rarities", default=ALL_RARITIES, help=f"raretés traitées (défaut toutes : {ALL_RARITIES})")
-    ap.add_argument("--threshold", type=float, default=14, help="discard si prix moyen <= seuil (défaut 14)")
+    add_discard_args(ap)
     ap.add_argument("--tiers", default=DEFAULT_TIERS, help="paliers de prix (défaut 75,150,300,600,2400,4800)")
     ap.add_argument("--max-price", type=float, default=10000,
                     help="au-delà, prix jugé aberrant : aucun tag de prix (défaut 10000, 0 = pas de plafond)")
@@ -245,6 +268,7 @@ def main():
                     help="sans état précédent, remonte ce nombre d'heures (défaut 24)")
     ap.add_argument("--batch", type=int, default=50,
                     help="tags posés par requête : écrits par lots de cette taille (défaut 50, 1 = carte par carte)")
+    ap.add_argument("--no-themes", action="store_true", help="ne classe pas par thème les SR, UR et L")
     ap.add_argument("--no-animated", action="store_true", help=f"ne met pas à jour le tag {TAG_ANIMATED}")
     ap.add_argument("--notify", action="store_true", help="envoie le résumé sur ntfy / Discord")
     ap.add_argument("--notify-high", type=float, default=2400,

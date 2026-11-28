@@ -50,6 +50,9 @@ TAG_NO_SALES = "Tri · jamais vendu"
 TIER_TAG_FORMAT = "Prix {seuil:0>4}+"  # {seuil} = valeur du palier : 75 -> "Prix 0075+"
 DEFAULT_TIERS = "75,150,300,600,2400,4800"
 ALL_RARITIES = "C,PC,R,SR,UR,L"  # raretés traitées par défaut (prix, Tri, surveillance, nettoyage)
+HIGH_RARITIES = "SR,UR,L"  # raretés classées par thème, avec leur propre seuil de discard
+DISCARD_THRESHOLD = 14  # discard des C, PC et R : prix moyen <= 14
+DISCARD_THRESHOLD_HIGH = 74  # discard des SR, UR et L : prix moyen <= 74, sous le premier palier (75)
 TAG_GUERRE = "GUERRE"  # partie Bataille du jeu : se superpose aux autres tags, jamais touché
 # carte dont l'image est un GIF animé : se superpose aux autres tags, posé et retiré par wikimasters_animated.py
 TAG_ANIMATED = "Animée"
@@ -553,7 +556,9 @@ class WikiMasters:
         cards, offset = [], 0
         while True:
             page = self._supa_call("GET", "user_cards", "lisant les nouvelles cartes", params={
-                "select": "id,card_id,count,starred,is_shiny,obtained_at,snapshot_rarity,snapshot_title",
+                # description de la carte jointe : la surveillance classe par thème sans requête de plus
+                "select": "id,card_id,count,starred,is_shiny,obtained_at,snapshot_rarity,snapshot_title,"
+                          "cards(category,wikipedia_title)",
                 "user_id": f"eq.{self.auth.user_id}", "obtained_at": f"gt.{since}",
                 "snapshot_rarity": f"in.({','.join(rarities)})",
                 "order": "obtained_at.asc,id.asc", "limit": 1000, "offset": offset,
@@ -917,6 +922,19 @@ def connect(delay, auto_refresh):
 
 def card_name(card):
     return card.get("wikipedia_title") or card.get("title") or card.get("name") or card.get("label") or card.get("id", "?")
+
+
+def discard_threshold(rarity, low, high):
+    """Seuil de discard d'une rareté : high pour SR, UR et L, low pour les autres."""
+    return high if rarity in HIGH_RARITIES.split(",") else low
+
+
+def add_discard_args(ap):
+    """Seuils de discard : un pour C, PC et R, un pour SR, UR et L."""
+    ap.add_argument("--threshold", type=float, default=DISCARD_THRESHOLD,
+                    help=f"discard des C, PC et R si prix moyen <= seuil (défaut {DISCARD_THRESHOLD})")
+    ap.add_argument("--threshold-high", type=float, default=DISCARD_THRESHOLD_HIGH,
+                    help=f"discard des SR, UR et L si prix moyen <= seuil (défaut {DISCARD_THRESHOLD_HIGH})")
 
 
 def add_common_args(ap):

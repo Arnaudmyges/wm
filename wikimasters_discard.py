@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
 WikiMasters : pose le tag "Tri · discard" sur les cartes dont le prix moyen du marché
-est inférieur ou égal à un seuil (par défaut 14, donc moins de 15).
+est inférieur ou égal à un seuil : 14 pour les C, PC et R (moins de 15), 74 pour les SR, UR et L
+(moins de 75, le premier palier de prix).
 
 Par défaut en DRY-RUN : rien n'est modifié, un CSV est produit dans exports/.
 Les favoris, les shiny et les cartes en cours d'échange ne sont jamais tagués.
@@ -10,8 +11,9 @@ de wikimasters_no_sales.py, qui leur pose le tag "Tri · jamais vendu".
 Un seul tag par carte (GUERRE et Animée exceptés) : une carte déjà dans un autre tag (thème, palier de prix...)
 n'est pas taguée.
 
-  python wikimasters_discard.py                          # dry-run, seuil 14, toutes raretés
-  python wikimasters_discard.py --threshold 3            # autre seuil
+  python wikimasters_discard.py                          # dry-run, seuils 14 et 74, toutes raretés
+  python wikimasters_discard.py --threshold 3            # autre seuil pour C, PC, R
+  python wikimasters_discard.py --threshold-high 50      # autre seuil pour SR, UR, L
   python wikimasters_discard.py --rarities R --max-cards 0  # toutes les rares
   python wikimasters_discard.py --apply --limit 1        # test réel sur 1 carte
   python wikimasters_discard.py --apply --auto-refresh   # vrai passage, token renouvelé tout seul
@@ -21,13 +23,14 @@ Voir README.md pour la configuration (.env).
 import argparse
 import sys
 
-from wikimasters_common import (ALL_RARITIES, COLOR_DISCARD, ServerError, TAG_DISCARD, add_common_args, card_name,
-                                connect, exclusivity, free_tag_ids, has_tag, open_price_cache, write_csv)
+from wikimasters_common import (ALL_RARITIES, COLOR_DISCARD, ServerError, TAG_DISCARD, add_common_args,
+                                add_discard_args, card_name, connect, discard_threshold, exclusivity, free_tag_ids,
+                                has_tag, open_price_cache, write_csv)
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--threshold", type=float, default=14, help="tag si prix moyen <= seuil (défaut 14)")
+    add_discard_args(ap)
     ap.add_argument("--rarities", default=ALL_RARITIES, help=f"raretés ciblées (défaut toutes : {ALL_RARITIES})")
     ap.add_argument("--tag", default=TAG_DISCARD, help=f"nom du tag (défaut '{TAG_DISCARD}')")
     ap.add_argument("--include-shiny", action="store_true", help="ne protège pas les shiny")
@@ -41,7 +44,8 @@ def main():
     tag_id = wm.tag_id(args.tag, create=args.create_tags, color=COLOR_DISCARD)
     print(f"Tag '{args.tag}' -> {tag_id}")
     free = free_tag_ids(wm)
-    print(f"Mode : {'APPLY' if args.apply else 'DRY-RUN'} | seuil <= {args.threshold:g} | raretés {args.rarities}\n")
+    print(f"Mode : {'APPLY' if args.apply else 'DRY-RUN'} | seuil <= {args.threshold:g} "
+          f"(SR, UR, L : {args.threshold_high:g}) | raretés {args.rarities}\n")
 
     price_cache = open_price_cache(args.cache_ttl)
     rows, tagged, errors, fetched, from_cache = [], 0, 0, 0, 0
@@ -81,6 +85,7 @@ def main():
             else:
                 from_cache += 1
             price = (summary.get(r_code) or {}).get("average")
+            threshold = discard_threshold(r_code, args.threshold, args.threshold_high)
 
             decision, reason = "keep", ""
             if price_error:
@@ -97,14 +102,14 @@ def main():
             elif price is None:
                 # pas de prix : géré par wikimasters_no_sales.py (tag "Tri · jamais vendu")
                 decision, reason = "keep", "aucune vente"
-            elif price <= args.threshold:
+            elif price <= threshold:
                 _, _, blocked = exclusivity(item, tag_id, {tag_id}, free)
                 if blocked:
                     decision, reason = "skip", "déjà dans " + ", ".join(wm.tag_label(b) for b in blocked)
                 else:
-                    decision, reason = "discard", f"{price} <= {args.threshold:g}"
+                    decision, reason = "discard", f"{price} <= {threshold:g}"
             else:
-                reason = f"{price} > {args.threshold:g}"
+                reason = f"{price} > {threshold:g}"
 
             if decision == "discard" and args.apply:
                 if args.limit and tagged >= args.limit:

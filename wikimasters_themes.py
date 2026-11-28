@@ -5,10 +5,11 @@ fiction, Transports, Informatique, Savoirs, Jeux) d'après la description Wikip�
 Les règles sont dans themes.json : on les modifie sans toucher au code.
 
 Ce script ne s'occupe par défaut que des raretés SR, UR et L : les C, PC et R ne sont triées que par
-toi. Il ne pose un thème que sur une carte sans tag : ce que tu as posé à la main n'est jamais modifié
-ni retiré. Un seul tag par carte (GUERRE, partie Bataille, et Animée exceptés) : une carte a au plus un thème, une
-carte déjà dans un tag "Tri" ou dans un tag perso est ignorée, et un palier de prix ("Prix 0075+"...)
-est remplacé par le thème. Une carte qu'aucune règle ne reconnaît reste sans thème.
+toi. Il ne pose un thème que sur une carte sans tag à toi : ce que tu as posé à la main n'est jamais
+modifié ni retiré. Un seul tag par carte (GUERRE, partie Bataille, et Animée exceptés) : une carte a au plus
+un thème, une carte déjà dans un tag perso est ignorée, et le thème gagne sur les tags posés par les
+scripts de prix : un palier ("Prix 0075+"...) ou un "Tri" (discard, jamais vendu) est remplacé par le
+thème. Une carte qu'aucune règle ne reconnaît reste sans thème.
 
 Par défaut en DRY-RUN : rien n'est modifié, un CSV est produit dans exports/. Le rapport compare
 aussi les règles à tes cartes déjà triées à la main : pour chaque thème, combien de tes cartes les
@@ -30,8 +31,9 @@ import re
 import sys
 from pathlib import Path
 
-from wikimasters_common import (BASE_DIR, DEFAULT_TIERS, ServerError, add_common_args, card_name, connect, exclusivity,
-                                free_tag_ids, has_tag, tag_ids_of, tier_tag_name, write_csv)
+from wikimasters_common import (BASE_DIR, DEFAULT_TIERS, HIGH_RARITIES, TAG_DISCARD, TAG_NO_SALES, ServerError,
+                                add_common_args, card_name, connect, exclusivity, free_tag_ids, has_tag, tag_ids_of,
+                                tier_tag_name, write_csv)
 
 THEMES_FILE = BASE_DIR / "themes.json"
 THEME_COLOR = "#818cf8"  # couleur des thèmes créés par --create-tags
@@ -69,7 +71,7 @@ def prefix(category, n=2):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--rarities", default="SR,UR,L", help="raretés traitées (défaut SR,UR,L)")
+    ap.add_argument("--rarities", default=HIGH_RARITIES, help=f"raretés traitées (défaut {HIGH_RARITIES})")
     ap.add_argument("--rules", default=str(THEMES_FILE), help="fichier de règles (défaut themes.json)")
     ap.add_argument("--batch", type=int, default=1,
                     help="nombre de tags envoyés par requête (défaut 1 ; 100 = écriture groupée, "
@@ -84,8 +86,10 @@ def main():
     wm = connect(args.delay, args.auto_refresh)
     tag_ids = {t: wm.tag_id(t, create=args.create_tags, color=THEME_COLOR) for t in themes}
     print(f"Thèmes : {', '.join(f'{t} ({tag_ids[t][:8]}…)' for t in themes)}")
-    # paliers de prix : remplacés par le thème ; GUERRE et Animée : seuls tags qui peuvent se superposer
-    prix_ids = {i for i in (wm.find_tag_id(tier_tag_name(float(t))) for t in DEFAULT_TIERS.split(",")) if i}
+    # paliers de prix et Tri : remplacés par le thème (le thème gagne) ; GUERRE et Animée : seuls tags qui
+    # peuvent se superposer
+    names = [tier_tag_name(float(t)) for t in DEFAULT_TIERS.split(",")] + [TAG_DISCARD, TAG_NO_SALES]
+    managed = {i for i in (wm.find_tag_id(n) for n in names) if i}
     free = free_tag_ids(wm)
     print(f"Mode : {'APPLY' if args.apply else 'DRY-RUN'} | raretés {args.rarities}\n")
 
@@ -157,12 +161,13 @@ def main():
                 todo, remove_ids = predicted[:1], []  # un seul thème par carte : le premier de themes.json
                 ambiguous += len(predicted) > 1
                 if todo:
-                    _, remove_ids, blockers = exclusivity(item, tag_ids[todo[0]], prix_ids, free)
-                    if blockers:  # déjà dans un tag Tri ou un tag perso : on n'y touche pas
+                    _, remove_ids, blockers = exclusivity(item, tag_ids[todo[0]], managed, free)
+                    if blockers:  # déjà dans un tag perso : on n'y touche pas
                         blocked_n += 1
                         decision, reason, todo = "skip", "déjà dans " + ", ".join(wm.tag_label(b) for b in blockers), []
                     else:
-                        decision, reason = "tag", todo[0] + (" (remplace un palier)" if remove_ids else "")
+                        old = ", ".join(wm.tag_label(i) for i in remove_ids)
+                        decision, reason = "tag", todo[0] + (f" (remplace {old})" if remove_ids else "")
                         replaced += bool(remove_ids)
                         proposed.update(todo)
                 else:
@@ -194,7 +199,7 @@ def main():
           f"{blocked_n} ignorée(s) car déjà dans un autre tag, "
           f"{sum(r['decision'] == 'none' for r in rows)} sans règle.")
     if replaced:
-        print(f"{replaced} thème(s) remplaceraient un palier de prix.")
+        print(f"{replaced} thème(s) remplaceraient un palier de prix ou un Tri.")
     if ambiguous:
         print(f"{ambiguous} carte(s) reconnue(s) par plusieurs thèmes : seul le premier de themes.json est gardé.")
     if both:
