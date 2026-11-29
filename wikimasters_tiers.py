@@ -24,7 +24,7 @@ import sys
 
 from wikimasters_common import (ALL_RARITIES, DEFAULT_TIERS, ServerError, TAG_DISCARD, TAG_NO_SALES, TIER_COLORS,
                                 TIER_TAG_FORMAT, add_common_args, card_name, connect, exclusivity, free_tag_ids,
-                                open_price_cache, tier_tag_name, write_csv)
+                                open_price_cache, tag_ids_of, tier_tag_name, write_csv)
 
 
 def main():
@@ -61,6 +61,7 @@ def main():
 
     # tags remplaçables : les paliers et les Tri (périmés dès que la carte atteint un palier)
     managed = {i for _n, i in tier_tags.values()}
+    tier_ids = set(managed)
     for name in (TAG_DISCARD, TAG_NO_SALES):
         found = wm.find_tag_id(name)
         if found:
@@ -135,6 +136,13 @@ def main():
                 decision, reason = "skip", f"prix aberrant ({price} > {args.max_price:g})"
             elif tier is None:
                 reason = f"{price} < {tiers[-1]:g}"
+                # prix tombé sous le premier palier : l'ancien palier est faux. Le discard l'a déjà remplacé,
+                # sauf pour une carte qu'il ne tague pas (favori, shiny, échange en cours) : on le retire
+                old = sorted(tier_ids & tag_ids_of(item))
+                if old:
+                    stale = [(wm.tag_label(i), i) for i in old]
+                    decision = "untag"
+                    reason += f", retire {', '.join(n for n, _ in stale)}"
             else:
                 need_add, stale_ids, blocked = exclusivity(item, tag_id, managed, free)
                 # anciens paliers et tags Tri de la carte, retirés pour ne garder que le bon
@@ -148,7 +156,7 @@ def main():
                     if stale:
                         reason += f", retire {', '.join(n for n, _ in stale)}"
 
-            if decision == "tag" and args.apply:
+            if decision in ("tag", "untag") and args.apply:
                 if args.limit and tagged >= args.limit:
                     decision, reason = "keep", "limite atteinte"
                 else:
@@ -191,7 +199,7 @@ def main():
 
     out = write_csv(rows, "tiers")
 
-    n_tag = sum(r["decision"] == "tag" for r in rows)
+    n_tag = sum(r["decision"] in ("tag", "untag") for r in rows)
     print(f"\n{len(rows)} cartes analysées, {fetched} articles interrogés, {from_cache} prix lus depuis le cache, "
           f"{no_request} carte(s) déjà dans un thème ou un tag perso, sans demander leur prix")
     if args.cache_only:

@@ -202,7 +202,7 @@ python wikimasters_valeur.py --show --min 300 --theme Lieux
 Toutes les cartes ont **au plus un tag**, sauf `GUERRE` (partie Bataille) et `Animée` qui peuvent se superposer à n'importe quel autre. Les autres scripts ne les touchent jamais, et ils ne comptent pas : une carte `Animée` reçoit son thème, son palier ou son `Tri` comme les autres. Ordre de priorité : ton tag posé à la main (thème ou autre), puis le thème automatique, puis `Tri · …` et `Prix …`.
 
 - Les scripts (`discard`, `tiers`, `no_sales`, `watch`, `themes`) **n'ajoutent rien** à une carte qui a déjà un autre tag.
-- Les tags `Tri` et `Prix` se remplacent entre eux (une carte qui change de prix change de palier ou de Tri). Un thème automatique remplace le palier de prix ou le `Tri` de la carte : le résultat ne dépend pas de l'ordre de passage des scripts.
+- Les tags `Tri` et `Prix` se remplacent entre eux (une carte qui change de prix change de palier ou de Tri). Une carte dont le prix tombe sous 75 perd son palier et passe en `Tri · discard` ; un favori, un shiny ou une carte en échange perd seulement son palier. Un thème automatique remplace le palier de prix ou le `Tri` de la carte : le résultat ne dépend pas de l'ordre de passage des scripts.
 - `wikimasters_clean.py` applique la règle aux cartes déjà taguées : une carte avec un thème (ou un tag à toi) **et** un palier ou un `Tri` perd le palier et le `Tri`. Les cas à trancher (deux thèmes, `Tri` + palier) sont seulement listés.
 
 ```bash

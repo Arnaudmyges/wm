@@ -49,7 +49,7 @@ def main():
           f"| raretés {args.rarities}\n")
 
     price_cache = open_price_cache(args.cache_ttl)
-    rows, tagged, errors, fetched, from_cache, no_request = [], 0, 0, 0, 0, 0
+    rows, tagged, errors, fetched, from_cache, no_request, removed = [], 0, 0, 0, 0, 0, 0
     capped = expiring = server_down = False
     # séries d'erreurs serveur consécutives, séparées : un prix réussi ne doit pas masquer des échecs de tag
     server_errors, tag_server_errors, price_errors = 0, 0, 0  # série prix / série tags / total prix
@@ -114,11 +114,11 @@ def main():
                 # pas de prix : géré par wikimasters_no_sales.py (tag "Tri · jamais vendu")
                 decision, reason = "keep", "aucune vente"
             elif price <= args.threshold:
-                _, _, blocked = exclusivity(item, tag_id, {tag_id}, free)
-                if blocked:  # palier ou jamais vendu : les paliers s'en chargent
-                    decision, reason = "skip", "déjà dans " + ", ".join(wm.tag_label(b) for b in blocked)
-                else:
-                    decision, reason = "discard", f"{price} <= {args.threshold:g}"
+                # un palier ou un « jamais vendu » devenu faux (prix tombé sous le seuil) est remplacé
+                _, stale_ids, _ = exclusivity(item, tag_id, price_tags, free)
+                decision, reason = "discard", f"{price} <= {args.threshold:g}"
+                if stale_ids:
+                    reason += ", retire " + ", ".join(wm.tag_label(i) for i in stale_ids)
             else:
                 reason = f"{price} > {args.threshold:g}"
 
@@ -127,7 +127,13 @@ def main():
                     decision, reason = "keep", "limite atteinte"
                 else:
                     try:
+                        # pose avant retrait : en cas d'échec, la carte garde au moins un tag
                         ok, err = wm.add_tag(uc_id, tag_id)
+                        for stale_id in stale_ids if ok else []:
+                            ok, err = wm.remove_tag(uc_id, stale_id)
+                            if not ok:
+                                break
+                            removed += 1
                     except ServerError as e:
                         # surcharge / panne serveur : pas de nouvel essai, compte dans la série d'erreurs serveur
                         tag_server_errors += 1
@@ -166,7 +172,8 @@ def main():
     if capped:
         print(f"Plafond --max-cards {args.max_cards} atteint : relance plus tard pour analyser la suite "
               f"(les cartes déjà vues seront lues depuis le cache).")
-    print(f"{n_discard} à discard" + (f", {tagged} tags posés" if args.apply else " (dry-run, rien modifié)"))
+    print(f"{n_discard} à discard" + (f", {tagged} tags posés, {removed} palier(s) ou jamais vendu retirés"
+                                      if args.apply else " (dry-run, rien modifié)"))
     print(f"CSV : {out.relative_to(out.parent.parent)}")
     if price_errors:
         print(f"{price_errors} carte(s) en erreur prix (5xx/404/délai), non taguées : elles seront réessayées au prochain passage.")
