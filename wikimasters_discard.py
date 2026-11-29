@@ -46,7 +46,7 @@ def main():
           f"| raretés {args.rarities}\n")
 
     price_cache = open_price_cache(args.cache_ttl)
-    rows, tagged, errors, fetched, from_cache = [], 0, 0, 0, 0
+    rows, tagged, errors, fetched, from_cache, no_request = [], 0, 0, 0, 0, 0
     capped = expiring = server_down = False
     # séries d'erreurs serveur consécutives, séparées : un prix réussi ne doit pas masquer des échecs de tag
     server_errors, tag_server_errors, price_errors = 0, 0, 0  # série prix / série tags / total prix
@@ -64,8 +64,27 @@ def main():
             r_code = card.get("rarity") or rarity
             shiny = bool(item.get("is_shiny"))
 
+            # raisons qui ne dépendent pas du prix : vues avant de le demander, pour ne pas dépenser une requête
+            # (5 par minute au plus) sur une carte qui ne sera de toute façon pas taguée
+            _, _, blocked = exclusivity(item, tag_id, {tag_id}, free)
+            if has_tag(item, tag_id, args.tag):
+                early = "déjà tagué"
+            elif item.get("starred"):
+                early = "favori"
+            elif shiny and not args.include_shiny:
+                early = "shiny"
+            elif uc_id in pending or card_id in pending:
+                early = "échange en cours"
+            elif blocked:
+                early = "déjà dans " + ", ".join(wm.tag_label(b) for b in blocked)
+            else:
+                early = ""
+
             summary, price_error = price_cache.get(card_id), None
-            if summary is None:
+            if early:
+                summary = summary or {}  # prix affiché seulement s'il est déjà en cache
+                no_request += 1
+            elif summary is None:
                 # le plafond ne compte que les vraies requêtes de prix, pas les cartes servies par le cache
                 if args.max_cards and fetched >= args.max_cards:
                     capped = True
@@ -85,26 +104,16 @@ def main():
             price = (summary.get(r_code) or {}).get("average")
 
             decision, reason = "keep", ""
-            if price_error:
+            if early:
+                decision, reason = "skip", early
+            elif price_error:
                 # une erreur serveur n'est pas « aucune vente » : jamais tagué
                 decision, reason = "error", f"erreur prix ({price_error})"
-            elif has_tag(item, tag_id, args.tag):
-                decision, reason = "skip", "déjà tagué"
-            elif item.get("starred"):
-                decision, reason = "skip", "favori"
-            elif shiny and not args.include_shiny:
-                decision, reason = "skip", "shiny"
-            elif uc_id in pending or card_id in pending:
-                decision, reason = "skip", "échange en cours"
             elif price is None:
                 # pas de prix : géré par wikimasters_no_sales.py (tag "Tri · jamais vendu")
                 decision, reason = "keep", "aucune vente"
             elif price <= args.threshold:
-                _, _, blocked = exclusivity(item, tag_id, {tag_id}, free)
-                if blocked:
-                    decision, reason = "skip", "déjà dans " + ", ".join(wm.tag_label(b) for b in blocked)
-                else:
-                    decision, reason = "discard", f"{price} <= {args.threshold:g}"
+                decision, reason = "discard", f"{price} <= {args.threshold:g}"
             else:
                 reason = f"{price} > {args.threshold:g}"
 
@@ -147,7 +156,8 @@ def main():
     out = write_csv(rows, "discard")
 
     n_discard = sum(r["decision"] == "discard" for r in rows)
-    print(f"\n{len(rows)} cartes analysées, {fetched} articles interrogés, {from_cache} prix lus depuis le cache")
+    print(f"\n{len(rows)} cartes analysées, {fetched} articles interrogés, {from_cache} prix lus depuis le cache, "
+          f"{no_request} carte(s) écartées sans demander leur prix (déjà taguées, favoris, shiny, échanges)")
     if capped:
         print(f"Plafond --max-cards {args.max_cards} atteint : relance plus tard pour analyser la suite "
               f"(les cartes déjà vues seront lues depuis le cache).")

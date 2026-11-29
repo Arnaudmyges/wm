@@ -68,7 +68,7 @@ def main():
     free = free_tag_ids(wm)
 
     price_cache = open_price_cache(args.cache_ttl)
-    rows, tagged, errors, fetched, from_cache, not_cached, removed = [], 0, 0, 0, 0, 0, 0
+    rows, tagged, errors, fetched, from_cache, not_cached, removed, no_request = [], 0, 0, 0, 0, 0, 0, 0
     capped = expiring = server_down = False
     server_errors, tag_server_errors, price_errors = 0, 0, 0
 
@@ -83,6 +83,22 @@ def main():
             card_id = item.get("card_id") or card.get("id")
             uc_id = item["id"]
             r_code = card.get("rarity") or rarity
+
+            # carte déjà dans un tag qui n'est ni un palier ni un Tri (thème, tag perso) : jamais de palier,
+            # inutile de demander son prix
+            _, _, blocked = exclusivity(item, None, managed, free)
+            if blocked:
+                price = ((price_cache.get(card_id) or {}).get(r_code) or {}).get("average")
+                no_request += 1
+                reason = "déjà dans " + ", ".join(wm.tag_label(b) for b in blocked)
+                rows.append({
+                    "user_card_id": uc_id, "card_id": card_id, "nom": card_name(card),
+                    "rarete": r_code, "shiny": bool(item.get("is_shiny")),
+                    "exemplaires": item.get("count", 1), "prix_moyen": price,
+                    "palier": "", "decision": "skip", "raison": reason,
+                })
+                print(f"[skip ] {r_code:<3} {str(price):>7}  {card_name(card)}  ({reason})")
+                continue
 
             summary, price_error = price_cache.get(card_id), None
             if summary is None and args.cache_only:
@@ -176,7 +192,8 @@ def main():
     out = write_csv(rows, "tiers")
 
     n_tag = sum(r["decision"] == "tag" for r in rows)
-    print(f"\n{len(rows)} cartes analysées, {fetched} articles interrogés, {from_cache} prix lus depuis le cache")
+    print(f"\n{len(rows)} cartes analysées, {fetched} articles interrogés, {from_cache} prix lus depuis le cache, "
+          f"{no_request} carte(s) déjà dans un thème ou un tag perso, sans demander leur prix")
     if args.cache_only:
         print(f"{not_cached} cartes sautées car absentes du cache (--cache-only)")
     if capped:
