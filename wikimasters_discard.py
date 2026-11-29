@@ -21,9 +21,9 @@ Voir README.md pour la configuration (.env).
 import argparse
 import sys
 
-from wikimasters_common import (ALL_RARITIES, COLOR_DISCARD, ServerError, TAG_DISCARD, add_common_args,
-                                add_discard_args, card_name, connect, exclusivity, free_tag_ids, has_tag,
-                                open_price_cache, write_csv)
+from wikimasters_common import (ALL_RARITIES, COLOR_DISCARD, DEFAULT_TIERS, TAG_DISCARD, TAG_NO_SALES, ServerError,
+                                add_common_args, add_discard_args, card_name, connect, exclusivity, free_tag_ids,
+                                has_tag, open_price_cache, tier_tag_name, write_csv)
 
 
 def main():
@@ -42,6 +42,9 @@ def main():
     tag_id = wm.tag_id(args.tag, create=args.create_tags, color=COLOR_DISCARD)
     print(f"Tag '{args.tag}' -> {tag_id}")
     free = free_tag_ids(wm)
+    # tags de prix (Tri et paliers) : ils ne dispensent pas de demander le prix, contrairement à un thème
+    names = [tier_tag_name(float(t)) for t in DEFAULT_TIERS.split(",")] + [TAG_NO_SALES]
+    price_tags = {tag_id} | {i for i in (wm.find_tag_id(n) for n in names) if i}
     print(f"Mode : {'APPLY' if args.apply else 'DRY-RUN'} | seuil <= {args.threshold:g} "
           f"| raretés {args.rarities}\n")
 
@@ -64,21 +67,11 @@ def main():
             r_code = card.get("rarity") or rarity
             shiny = bool(item.get("is_shiny"))
 
-            # raisons qui ne dépendent pas du prix : vues avant de le demander, pour ne pas dépenser une requête
-            # (5 par minute au plus) sur une carte qui ne sera de toute façon pas taguée
-            _, _, blocked = exclusivity(item, tag_id, {tag_id}, free)
-            if has_tag(item, tag_id, args.tag):
-                early = "déjà tagué"
-            elif item.get("starred"):
-                early = "favori"
-            elif shiny and not args.include_shiny:
-                early = "shiny"
-            elif uc_id in pending or card_id in pending:
-                early = "échange en cours"
-            elif blocked:
-                early = "déjà dans " + ", ".join(wm.tag_label(b) for b in blocked)
-            else:
-                early = ""
+            # carte déjà dans un thème ou un tag perso : ni discard ni palier, inutile de dépenser une requête
+            # (5 par minute au plus) pour son prix. Les autres (Tri, palier, favori, shiny...) gardent leur
+            # demande : les paliers relisent ce prix en cache pour passer un discard à un palier si besoin
+            _, _, themed = exclusivity(item, tag_id, price_tags, free)
+            early = "déjà dans " + ", ".join(wm.tag_label(b) for b in themed) if themed else ""
 
             summary, price_error = price_cache.get(card_id), None
             if early:
@@ -109,11 +102,23 @@ def main():
             elif price_error:
                 # une erreur serveur n'est pas « aucune vente » : jamais tagué
                 decision, reason = "error", f"erreur prix ({price_error})"
+            elif has_tag(item, tag_id, args.tag):
+                decision, reason = "skip", "déjà tagué"
+            elif item.get("starred"):
+                decision, reason = "skip", "favori"
+            elif shiny and not args.include_shiny:
+                decision, reason = "skip", "shiny"
+            elif uc_id in pending or card_id in pending:
+                decision, reason = "skip", "échange en cours"
             elif price is None:
                 # pas de prix : géré par wikimasters_no_sales.py (tag "Tri · jamais vendu")
                 decision, reason = "keep", "aucune vente"
             elif price <= args.threshold:
-                decision, reason = "discard", f"{price} <= {args.threshold:g}"
+                _, _, blocked = exclusivity(item, tag_id, {tag_id}, free)
+                if blocked:  # palier ou jamais vendu : les paliers s'en chargent
+                    decision, reason = "skip", "déjà dans " + ", ".join(wm.tag_label(b) for b in blocked)
+                else:
+                    decision, reason = "discard", f"{price} <= {args.threshold:g}"
             else:
                 reason = f"{price} > {args.threshold:g}"
 
@@ -157,7 +162,7 @@ def main():
 
     n_discard = sum(r["decision"] == "discard" for r in rows)
     print(f"\n{len(rows)} cartes analysées, {fetched} articles interrogés, {from_cache} prix lus depuis le cache, "
-          f"{no_request} carte(s) écartées sans demander leur prix (déjà taguées, favoris, shiny, échanges)")
+          f"{no_request} carte(s) écartées sans demander leur prix (déjà dans un thème ou un tag perso)")
     if capped:
         print(f"Plafond --max-cards {args.max_cards} atteint : relance plus tard pour analyser la suite "
               f"(les cartes déjà vues seront lues depuis le cache).")
