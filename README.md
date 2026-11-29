@@ -97,7 +97,7 @@ python run_wikimasters.py --dry-run --create-tags   # 1re fois : simulation, cr�
 python run_wikimasters.py                           # vrai passage
 ```
 
-`run_wikimasters.py` lance d'abord le [tri par thème](#tri-par-thème), puis le `Tri · discard`, les paliers et `Tri · jamais vendu`, et enfin `Animée`, sur toutes les raretés (C, PC, R, SR, UR, L). Une carte qui a déjà un tag ne reçoit rien de plus (voir [Un seul tag par carte](#un-seul-tag-par-carte)). Il renouvelle la connexion tout seul et empêche l'ordinateur de se mettre en veille pendant le passage.
+`run_wikimasters.py` lance d'abord le [tri par thème](#tri-par-thème) des SR, UR et L, puis le `Tri · discard`, les paliers et `Tri · jamais vendu`, et enfin `Animée`, sur toutes les raretés (C, PC, R, SR, UR, L). Une carte qui a déjà un tag ne reçoit rien de plus (voir [Un seul tag par carte](#un-seul-tag-par-carte)). Il renouvelle la connexion tout seul et empêche l'ordinateur de se mettre en veille pendant le passage.
 
 Options utiles :
 
@@ -157,7 +157,7 @@ python wikimasters_themes.py --apply --limit 2     # test réel sur 2 cartes
 python wikimasters_themes.py --apply --batch 100   # écriture groupée, 100 tags par requête
 ```
 
-- Il traite par défaut **toutes les raretés** (`--rarities` pour en choisir). Ce que tu as posé à la main n'est jamais touché.
+- Il traite par défaut **les SR, UR et L** (`--rarities` pour en choisir) : une C, PC ou R ne reçoit un thème que de ta main, les scripts lui posent `Tri` ou `Prix`. Ce que tu as posé à la main n'est jamais touché.
 - **Le thème gagne** sur les tags des scripts de prix : il remplace un palier `Prix …` ou un `Tri · …`. Il ne touche jamais une carte qui a déjà un thème ou un tag à toi. Une carte reconnue par plusieurs thèmes reçoit le premier de `themes.json`.
 - Il passe en premier dans `run_wikimasters.py`, et la surveillance classe de la même façon les nouvelles cartes, sans demander leur prix (`--no-themes` pour s'en passer).
 - Le rapport compare les règles à tes cartes déjà classées : combien sont retrouvées, lesquelles sont ratées. À lire avant `--apply`.
@@ -199,7 +199,7 @@ python wikimasters_valeur.py --show --min 300 --theme Lieux
 
 ### Un seul tag par carte
 
-Toutes les cartes ont **au plus un tag**, sauf `GUERRE` (partie Bataille) et `Animée` qui peuvent se superposer à n'importe quel autre. Les autres scripts ne les touchent jamais, et ils ne comptent pas : une carte `Animée` reçoit son thème, son palier ou son `Tri` comme les autres. Ordre de priorité : ton tag posé à la main (thème ou autre), puis le thème automatique, puis `Tri · …` et `Prix …`.
+Toutes les cartes ont **au plus un tag**, sauf `GUERRE` (partie Bataille) et `Animée` qui peuvent se superposer à n'importe quel autre. Les autres scripts ne les touchent jamais, et ils ne comptent pas : une carte `Animée` reçoit son thème, son palier ou son `Tri` comme les autres. Ordre de priorité : ton tag posé à la main (thème ou autre), puis le thème automatique (SR, UR et L), puis `Tri · …` et `Prix …`.
 
 - Les scripts (`discard`, `tiers`, `no_sales`, `watch`, `themes`) **n'ajoutent rien** à une carte qui a déjà un autre tag.
 - Les tags `Tri` et `Prix` se remplacent entre eux (une carte qui change de prix change de palier ou de Tri). Une carte dont le prix tombe sous 75 perd son palier et passe en `Tri · discard` ; un favori, un shiny ou une carte en échange perd seulement son palier. Un thème automatique remplace le palier de prix ou le `Tri` de la carte : le résultat ne dépend pas de l'ordre de passage des scripts.

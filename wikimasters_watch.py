@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
 WikiMasters : traite les cartes obtenues depuis le dernier passage (packs,
-récompenses...). Une carte reconnue par themes.json reçoit d'abord son thème, sans demande
-de prix : le thème gagne. Les autres reçoivent, selon leur prix moyen du marché :
+récompenses...). Une SR, UR ou L reconnue par themes.json reçoit d'abord son thème, sans
+demande de prix : le thème gagne (les C, PC et R ne reçoivent un thème que de ta main). Les autres reçoivent, selon leur prix moyen du marché :
   - "Tri · discard" si prix <= seuil, 74 par défaut (jamais sur favoris, shiny, échanges en cours) ;
   - son palier de prix ("Prix 0075+" ... "Prix 4800+") ;
   - "Tri · jamais vendu" si elle n'a encore aucune vente.
@@ -31,9 +31,9 @@ from datetime import datetime, timedelta, timezone
 
 from wikimasters_animated import sync_animated
 from wikimasters_common import (ALL_RARITIES, COLOR_DISCARD, COLOR_NO_SALES, DATA_DIR, DEFAULT_TIERS, TAG_ANIMATED,
-                                TAG_DISCARD, TAG_NO_SALES, TIER_COLORS, NotFound, ServerError, add_common_args,
-                                add_discard_args, connect, exclusivity, free_tag_ids, has_tag, notify, sale_status,
-                                tier_tag_name)
+                                TAG_DISCARD, TAG_NO_SALES, THEME_RARITIES, TIER_COLORS, NotFound, ServerError,
+                                add_common_args, add_discard_args, connect, exclusivity, free_tag_ids, has_tag, notify,
+                                sale_status, tier_tag_name)
 from wikimasters_themes import THEME_COLOR, classify, load_rules
 
 STATE_FILE = DATA_DIR / "watch_state.json"
@@ -80,6 +80,7 @@ def run(args):
             print(f"Règles de thème illisibles ({e}) : pas de thème ce passage.")
         theme_tags = {t: (t, wm.tag_id(t, create=args.create_tags, color=THEME_COLOR)) for t in rules}
 
+    theme_rarities = set(THEME_RARITIES.split(","))
     since = load_since(args)
     cards = wm.new_cards(since, rarities)
     print(f"Mode : {'APPLY' if args.apply else 'DRY-RUN'} | {len(cards)} carte(s) obtenue(s) après {since}\n")
@@ -138,7 +139,7 @@ def run(args):
         item = {"tags": tags.get(uc_id, [])}
         # le thème d'après la description gagne sur Tri et Prix, sans demander le prix
         found = classify((c.get("cards") or {}).get("category"), (c.get("cards") or {}).get("wikipedia_title"),
-                         rules) if rules else []
+                         rules) if rules and r_code in theme_rarities else []
         theme = found[0] if found else None  # un seul thème par carte : le premier de themes.json
         price = sold = None
         if not theme:

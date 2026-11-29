@@ -4,7 +4,8 @@ WikiMasters : classe les cartes dans les tags de thème (Personnalités, Lieux, 
 fiction, Transports, Informatique, Savoirs, Jeux) d'après la description Wikipédia de la carte (champ category).
 Les règles sont dans themes.json : on les modifie sans toucher au code.
 
-Ce script traite par défaut toutes les raretés. Il ne pose un thème que sur une carte sans tag à toi :
+Ce script traite par défaut les SR, UR et L (THEME_RARITIES) : les C, PC et R ne reçoivent un
+thème que de ta main. Il ne pose un thème que sur une carte sans tag à toi :
 ce que tu as posé à la main n'est jamais modifié ni retiré. Un seul tag par carte (GUERRE, partie
 Bataille, et Animée exceptés) : une carte a au plus un thème, une carte déjà dans un tag perso est
 ignorée, et le thème gagne sur les tags posés par les scripts de prix : un palier ("Prix 0075+"...) ou
@@ -15,7 +16,7 @@ Par défaut en DRY-RUN : rien n'est modifié, un CSV est produit dans exports/. 
 aussi les règles à tes cartes déjà triées à la main : pour chaque thème, combien de tes cartes les
 règles retrouvent, et lesquelles elles ratent. C'est la mesure à regarder avant --apply.
 
-  python wikimasters_themes.py                          # dry-run, toutes raretés
+  python wikimasters_themes.py                          # dry-run, SR, UR et L
   python wikimasters_themes.py --rarities SR            # seulement certaines raretés
   python wikimasters_themes.py --apply --limit 2        # test réel sur 2 cartes
   python wikimasters_themes.py --apply --batch 100      # écriture groupée (à tester d'abord avec --limit 2)
@@ -31,7 +32,7 @@ import re
 import sys
 from pathlib import Path
 
-from wikimasters_common import (ALL_RARITIES, BASE_DIR, DEFAULT_TIERS, TAG_DISCARD, TAG_NO_SALES, ServerError,
+from wikimasters_common import (BASE_DIR, THEME_RARITIES, DEFAULT_TIERS, TAG_DISCARD, TAG_NO_SALES, ServerError,
                                 add_common_args, card_name, connect, exclusivity, free_tag_ids, has_tag, tag_ids_of,
                                 tier_tag_name, write_csv)
 
@@ -71,7 +72,7 @@ def prefix(category, n=2):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--rarities", default=ALL_RARITIES, help=f"raretés traitées (défaut toutes : {ALL_RARITIES})")
+    ap.add_argument("--rarities", default=THEME_RARITIES, help=f"raretés traitées (défaut {THEME_RARITIES})")
     ap.add_argument("--rules", default=str(THEMES_FILE), help="fichier de règles (défaut themes.json)")
     ap.add_argument("--batch", type=int, default=1,
                     help="nombre de tags envoyés par requête (défaut 1 ; 100 = écriture groupée, "

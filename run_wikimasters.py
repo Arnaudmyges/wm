@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Passage complet : thèmes d'abord (le thème gagne sur Tri et Prix), puis
+Passage complet : thèmes d'abord sur SR, UR et L (le thème gagne sur Tri et Prix), puis
 discard, paliers de prix et tag "jamais vendu" sur les mêmes raretés, puis tag "Animée" sur
 toute la collection, et enfin relevé des prix des cartes à thème (wikimasters_valeur.py),
 avec renouvellement auto du token. La mise en veille de l'ordinateur est bloquée tant que ça tourne
@@ -25,7 +25,8 @@ import subprocess
 import sys
 import time
 
-from wikimasters_common import ALL_RARITIES, BASE_DIR, add_discard_args, load_env, notify, setup_console
+from wikimasters_common import (ALL_RARITIES, BASE_DIR, THEME_RARITIES, add_discard_args, load_env, notify,
+                                setup_console)
 
 # boucle qui s'arrête quand le lanceur disparaît, même tué brutalement
 WATCH_PARENT = ("import os,sys,time\np=int(sys.argv[1])\ntry:\n while True:\n  os.kill(p,0)\n  time.sleep(5)\n"
@@ -97,9 +98,11 @@ def main():
 
     code = 0
     with NoSleep():
-        if args.only in (None, "themes"):
+        # thèmes automatiques : SR, UR et L seulement, parmi les raretés demandées
+        theme_rarities = ",".join(r for r in args.rarities.split(",") if r.strip() in THEME_RARITIES.split(","))
+        if args.only in (None, "themes") and theme_rarities:
             # thèmes d'abord : une carte classée ne reçoit ensuite ni Tri ni Prix
-            themes = ["--rarities", args.rarities, "--auto-refresh", "--batch", "50"] \
+            themes = ["--rarities", theme_rarities, "--auto-refresh", "--batch", "50"] \
                 + (["--apply"] if not args.dry_run else []) + (["--create-tags"] if args.create_tags else [])
             code = run("wikimasters_themes.py", *themes)
             if code == 2:  # session expirée : inutile d'insister
