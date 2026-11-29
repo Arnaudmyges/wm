@@ -25,8 +25,8 @@ import subprocess
 import sys
 import time
 
-from wikimasters_common import (ALL_RARITIES, BASE_DIR, THEME_RARITIES, add_discard_args, load_env, notify,
-                                setup_console)
+from wikimasters_common import (ALL_RARITIES, BASE_DIR, NO_SALES_RARITIES, THEME_RARITIES, add_discard_args,
+                                load_env, notify, setup_console)
 
 # boucle qui s'arrête quand le lanceur disparaît, même tué brutalement
 WATCH_PARENT = ("import os,sys,time\np=int(sys.argv[1])\ntry:\n while True:\n  os.kill(p,0)\n  time.sleep(5)\n"
@@ -119,7 +119,10 @@ def main():
             code = run("wikimasters_tiers.py", *common, *extra) or code
         if args.only in (None, "no-sales"):
             # sans --cache-only : il demande lui-même les prix que le discard n'a pas pu lire et reprend la suite
-            code = run("wikimasters_no_sales.py", *common, "--max-cards", "0") or code
+            # « jamais vendu » : SR, UR et L seulement (une C, PC ou R sans vente part en discard)
+            no_sales = ",".join(r for r in args.rarities.split(",") if r.strip() in NO_SALES_RARITIES.split(","))
+            if no_sales:
+                code = run("wikimasters_no_sales.py", *common, "--rarities", no_sales, "--max-cards", "0") or code
         if args.only in (None, "animated") and code != 2:  # 2 = session expirée : inutile d'insister
             # toutes raretés : le filtre sur les GIF est fait par Supabase, quelques requêtes suffisent
             anim = ["--auto-refresh"] + (["--apply"] if not args.dry_run else []) \

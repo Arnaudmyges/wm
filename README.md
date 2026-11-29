@@ -4,7 +4,7 @@ Scripts qui posent des tags sur les cartes de ta collection [WikiMasters](https:
 
 - **`Tri · discard`** sur les cartes qui ne valent presque rien, pour les recycler : par défaut, moins de 75 (le premier palier), quelle que soit la rareté ;
 - **paliers de prix** `Prix 0075+`, `Prix 0150+`, `Prix 0300+`, `Prix 0600+`, `Prix 2400+`, `Prix 4800+` sur les cartes qui valent cher. Une carte ne garde que son palier le plus haut : quand elle change de palier, l'ancien tag est retiré ;
-- **`Tri · jamais vendu`** sur les cartes qui n'ont encore aucune vente sur le marché. Le tag est retiré dès que la carte se vend.
+- **`Tri · jamais vendu`** sur les SR, UR et L qui n'ont encore aucune vente sur le marché. Le tag est retiré dès que la carte se vend. Une C, PC ou R sans vente part en `Tri · discard` : elle se vend rarement, et presque toujours sous 75.
 
 Et, quel que soit le prix, **`Animée`** sur les cartes dont l'image est un GIF animé : elles se vendent souvent plus cher.
 
@@ -17,7 +17,7 @@ Ils ne font que poser et retirer ces tags. Ils ne vendent, ne recyclent et n'éc
 - **5 requêtes par minute au plus**, tous scripts confondus : chaque appel au site ou à Supabase attend son créneau, partagé via le fichier `.wm_rate` du dossier de données. Le passage complet et la surveillance lancés en même temps restent sous ce plafond. Ça ne vaut que sur une même machine : ne lance pas les scripts depuis deux ordinateurs à la fois.
 - **Simulation par défaut** : sans `--apply`, rien n'est modifié, tu obtiens juste un rapport CSV dans `exports/`.
 - Jamais de `Tri · discard` sur les **favoris**, les **shiny** ni les cartes **en cours d'échange**.
-- Les cartes **sans aucune vente** ne sont jamais taguées `Tri · discard` : elles reçoivent `Tri · jamais vendu` à la place.
+- Les SR, UR et L **sans aucune vente** ne sont jamais taguées `Tri · discard` : elles reçoivent `Tri · jamais vendu` à la place.
 - Un **prix moyen aberrant** (au-dessus de 10000, faussé par une vente bizarre) ne donne pas de palier.
 - Une **erreur serveur** n'est jamais prise pour « pas de vente » : la carte est sautée et réessayée au passage suivant. Après 3 erreurs d'affilée, le script s'arrête proprement.
 - Les autres tags de tes cartes ne sont jamais touchés.
@@ -97,7 +97,7 @@ python run_wikimasters.py --dry-run --create-tags   # 1re fois : simulation, cr�
 python run_wikimasters.py                           # vrai passage
 ```
 
-`run_wikimasters.py` lance d'abord le [tri par thème](#tri-par-thème) des SR, UR et L, puis le `Tri · discard`, les paliers et `Tri · jamais vendu`, et enfin `Animée`, sur toutes les raretés (C, PC, R, SR, UR, L). Une carte qui a déjà un tag ne reçoit rien de plus (voir [Un seul tag par carte](#un-seul-tag-par-carte)). Il renouvelle la connexion tout seul et empêche l'ordinateur de se mettre en veille pendant le passage.
+`run_wikimasters.py` lance d'abord le [tri par thème](#tri-par-thème) des SR, UR et L, puis le `Tri · discard` et les paliers sur toutes les raretés (C, PC, R, SR, UR, L), `Tri · jamais vendu` sur les SR, UR et L, et enfin `Animée`. Une carte qui a déjà un tag ne reçoit rien de plus (voir [Un seul tag par carte](#un-seul-tag-par-carte)). Il renouvelle la connexion tout seul et empêche l'ordinateur de se mettre en veille pendant le passage.
 
 Options utiles :
 
@@ -213,7 +213,7 @@ python wikimasters_clean.py --apply                # nettoyage complet (retraits
 
 ## Sur un serveur : surveillance continue
 
-`wikimasters_watch.py` ne traite que les cartes obtenues depuis son dernier passage (packs, récompenses…). Une carte reconnue par `themes.json` reçoit son thème, sans requête de prix. Les autres reçoivent directement `Tri · discard`, leur palier ou `Tri · jamais vendu`, avec les mêmes protections que les autres scripts. Lancé toutes les heures, il tague les nouvelles cartes peu après leur arrivée. Il lui faut une requête de prix par carte non classée par thème, et les tags sont posés par lots de 50 en une seule requête (`--batch` pour changer, `--batch 1` pour écrire carte par carte ; si le site refuse un lot, il retombe sur l'écriture carte par carte). Au plafond de 5 requêtes par minute, ça fait près de 300 cartes par heure, de quoi suivre un compte PRO qui ouvre tous ses paquets (environ 100 cartes par heure). Il met ensuite à jour `Animée` sur toute la collection (voir [Cartes animées](#cartes-animées)).
+`wikimasters_watch.py` ne traite que les cartes obtenues depuis son dernier passage (packs, récompenses…). Une carte reconnue par `themes.json` reçoit son thème, sans requête de prix. Les autres reçoivent directement `Tri · discard`, leur palier ou, pour une SR, UR ou L sans vente, `Tri · jamais vendu`, avec les mêmes protections que les autres scripts. Lancé toutes les heures, il tague les nouvelles cartes peu après leur arrivée. Il lui faut une requête de prix par carte non classée par thème, et les tags sont posés par lots de 50 en une seule requête (`--batch` pour changer, `--batch 1` pour écrire carte par carte ; si le site refuse un lot, il retombe sur l'écriture carte par carte). Au plafond de 5 requêtes par minute, ça fait près de 300 cartes par heure, de quoi suivre un compte PRO qui ouvre tous ses paquets (environ 100 cartes par heure). Il met ensuite à jour `Animée` sur toute la collection (voir [Cartes animées](#cartes-animées)).
 
 ```bash
 python wikimasters_watch.py                                   # simulation, cartes des dernières 24 h au 1er passage
@@ -277,7 +277,7 @@ Chaque passage écrit un CSV dans `exports/` (séparateur `;`, s'ouvre dans Exce
 | `run_wikimasters.py` | lanceur : thèmes, `Tri · discard`, paliers, `Tri · jamais vendu`, `Animée`, relevé de valeur, anti-veille |
 | `wikimasters_discard.py` | tag `Tri · discard` des cartes bon marché |
 | `wikimasters_tiers.py` | tags de palier de prix |
-| `wikimasters_no_sales.py` | tag `Tri · jamais vendu` des cartes sans vente |
+| `wikimasters_no_sales.py` | tag `Tri · jamais vendu` des SR, UR et L sans vente |
 | `wikimasters_animated.py` | tag `Animée` des cartes dont l'image est un GIF animé |
 | `wikimasters_themes.py` | tags de thème (Personnalités, Lieux, Médias…) d'après la description des cartes ; ils gagnent sur Tri et Prix |
 | `wikimasters_valeur.py` | relevé et affichage du prix des cartes à thème (aucun tag modifié) |

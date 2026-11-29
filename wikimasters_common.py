@@ -53,6 +53,9 @@ ALL_RARITIES = "C,PC,R,SR,UR,L"  # raretés traitées par défaut (prix, Tri, su
 # thèmes automatiques : SR, UR et L seulement (décision du 2026-11-29). Les C, PC et R ne reçoivent un thème
 # que de ta main ; les scripts leur posent Tri ou Prix.
 THEME_RARITIES = "SR,UR,L"
+# "Tri · jamais vendu" : SR, UR et L seulement (décision du 2026-11-29). Une C, PC ou R sans vente part en discard :
+# elle se vend rarement, et presque toujours sous 75 (étude du 29/11 sur environ 7400 cartes).
+NO_SALES_RARITIES = "SR,UR,L"
 DISCARD_THRESHOLD = 74  # discard : prix moyen <= 74, juste sous le premier palier de prix (75)
 TAG_GUERRE = "GUERRE"  # partie Bataille du jeu : se superpose aux autres tags, jamais touché
 # carte dont l'image est un GIF animé : se superpose aux autres tags, posé et retiré par wikimasters_animated.py

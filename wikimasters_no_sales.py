@@ -28,7 +28,7 @@ import json
 import sys
 import time
 
-from wikimasters_common import (ALL_RARITIES, COLOR_NO_SALES, DATA_DIR, NotFound, ServerError, TAG_NO_SALES,
+from wikimasters_common import (COLOR_NO_SALES, NO_SALES_RARITIES, DATA_DIR, NotFound, ServerError, TAG_NO_SALES,
                                 add_common_args, connect, exclusivity, free_tag_ids, has_tag, open_price_cache,
                                 sale_status, write_csv)
 
@@ -55,7 +55,8 @@ def save_state(state):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--rarities", default=ALL_RARITIES, help=f"raretés ciblées (défaut toutes : {ALL_RARITIES})")
+    ap.add_argument("--rarities", default=NO_SALES_RARITIES,
+                    help=f"raretés ciblées (défaut {NO_SALES_RARITIES} : une C, PC ou R sans vente part en discard)")
     ap.add_argument("--tag", default=TAG_NO_SALES, help=f"nom du tag (défaut '{TAG_NO_SALES}')")
     ap.add_argument("--max-cards", type=int, default=50,
                     help="nombre max de prix demandés au serveur par exécution (défaut 50, 0 = illimité)")

@@ -5,8 +5,9 @@ est inférieur ou égal à un seuil (par défaut 74 : moins de 75, le premier pa
 
 Par défaut en DRY-RUN : rien n'est modifié, un CSV est produit dans exports/.
 Les favoris, les shiny et les cartes en cours d'échange ne sont jamais tagués.
-Les cartes sans aucune vente ne sont jamais taguées "Tri · discard" : c'est le rôle
-de wikimasters_no_sales.py, qui leur pose le tag "Tri · jamais vendu".
+Une C, PC ou R sans aucune vente part aussi en "Tri · discard" (son "Tri · jamais vendu" est remplacé).
+Une SR, UR ou L sans vente n'est jamais taguée "Tri · discard" : c'est le rôle de wikimasters_no_sales.py,
+qui lui pose "Tri · jamais vendu".
 Un seul tag par carte (GUERRE et Animée exceptés) : une carte déjà dans un autre tag (thème, palier de prix...)
 n'est pas taguée.
 
@@ -21,9 +22,9 @@ Voir README.md pour la configuration (.env).
 import argparse
 import sys
 
-from wikimasters_common import (ALL_RARITIES, COLOR_DISCARD, DEFAULT_TIERS, TAG_DISCARD, TAG_NO_SALES, ServerError,
-                                add_common_args, add_discard_args, card_name, connect, exclusivity, free_tag_ids,
-                                has_tag, open_price_cache, tier_tag_name, write_csv)
+from wikimasters_common import (ALL_RARITIES, COLOR_DISCARD, DEFAULT_TIERS, NO_SALES_RARITIES, TAG_DISCARD,
+                                TAG_NO_SALES, ServerError, add_common_args, add_discard_args, card_name, connect, exclusivity,
+                                free_tag_ids, has_tag, open_price_cache, sale_status, tier_tag_name, write_csv)
 
 
 def main():
@@ -45,6 +46,7 @@ def main():
     # tags de prix (Tri et paliers) : ils ne dispensent pas de demander le prix, contrairement à un thème
     names = [tier_tag_name(float(t)) for t in DEFAULT_TIERS.split(",")] + [TAG_NO_SALES]
     price_tags = {tag_id} | {i for i in (wm.find_tag_id(n) for n in names) if i}
+    keep_no_sales = set(NO_SALES_RARITIES.split(","))  # raretés dont les cartes sans vente ne partent pas en discard
     print(f"Mode : {'APPLY' if args.apply else 'DRY-RUN'} | seuil <= {args.threshold:g} "
           f"| raretés {args.rarities}\n")
 
@@ -110,13 +112,15 @@ def main():
                 decision, reason = "skip", "shiny"
             elif uc_id in pending or card_id in pending:
                 decision, reason = "skip", "échange en cours"
-            elif price is None:
-                # pas de prix : géré par wikimasters_no_sales.py (tag "Tri · jamais vendu")
+            elif price is None and (r_code in keep_no_sales or sale_status(summary, r_code)[1] is not False):
+                # SR, UR, L sans vente : géré par wikimasters_no_sales.py (tag "Tri · jamais vendu") ;
+                # vendue dans une autre rareté seulement (5 ventes récentes) : indéterminée, rien
                 decision, reason = "keep", "aucune vente"
-            elif price <= args.threshold:
+            elif price is None or price <= args.threshold:
                 # un palier ou un « jamais vendu » devenu faux (prix tombé sous le seuil) est remplacé
                 _, stale_ids, _ = exclusivity(item, tag_id, price_tags, free)
-                decision, reason = "discard", f"{price} <= {args.threshold:g}"
+                decision, reason = "discard", (f"{price} <= {args.threshold:g}" if price is not None
+                                               else "jamais vendu")
                 if stale_ids:
                     reason += ", retire " + ", ".join(wm.tag_label(i) for i in stale_ids)
             else:
