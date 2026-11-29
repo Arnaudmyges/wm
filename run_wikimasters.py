@@ -2,8 +2,8 @@
 """
 Passage complet : thèmes d'abord (le thème gagne sur Tri et Prix), puis
 discard, paliers de prix et tag "jamais vendu" sur les mêmes raretés, puis tag "Animée" sur
-toute la collection, avec renouvellement
-auto du token. La mise en veille de l'ordinateur est bloquée tant que ça tourne
+toute la collection, et enfin relevé des prix des cartes à thème (wikimasters_valeur.py),
+avec renouvellement auto du token. La mise en veille de l'ordinateur est bloquée tant que ça tourne
 (Linux, macOS, Windows).
 
   python run_wikimasters.py                         # vrai passage : toutes raretés, discard < 75
@@ -12,6 +12,7 @@ auto du token. La mise en veille de l'ordinateur est bloquée tant que ça tourn
   python run_wikimasters.py --only tiers            # paliers seulement
   python run_wikimasters.py --only themes           # thèmes seulement
   python run_wikimasters.py --only animated         # tag "Animée" seulement
+  python run_wikimasters.py --only valeur           # relevé des prix des cartes à thème seulement
 
 Les paliers et "jamais vendu" utilisent les prix que le discard vient de mettre
 en cache : aucune requête de prix en double.
@@ -77,7 +78,8 @@ def main():
     ap.add_argument("--rarities", default=ALL_RARITIES, help=f"raretés traitées (défaut toutes : {ALL_RARITIES})")
     add_discard_args(ap)
     ap.add_argument("--dry-run", action="store_true", help="simulation : aucun tag modifié")
-    ap.add_argument("--only", choices=["themes", "discard", "tiers", "no-sales", "animated"], help="ne lance qu'une des étapes")
+    ap.add_argument("--only", choices=["themes", "discard", "tiers", "no-sales", "animated", "valeur"],
+                    help="ne lance qu'une des étapes")
     ap.add_argument("--create-tags", action="store_true", help="crée les tags manquants dans le jeu")
     # 48 h : à 5 requêtes par minute, le discard d'une grosse collection dure plus de 24 h,
     # et les paliers et « jamais vendu » relisent ses prix en cache
@@ -103,7 +105,7 @@ def main():
             if code == 2:  # session expirée : inutile d'insister
                 return code
             # 3 = erreurs serveur : on continue, le thème remplacera un Tri posé entre-temps au passage suivant
-        if args.only not in ("tiers", "animated", "themes"):
+        if args.only not in ("tiers", "animated", "themes", "valeur"):
             code = run("wikimasters_discard.py", *common, "--threshold", f"{args.threshold:g}", "--max-cards", "0")
             # 0 = fini, 3 = arrêt sur erreurs serveur : les prix déjà en cache restent exploitables
             if code not in (0, 3):
@@ -120,6 +122,9 @@ def main():
             anim = ["--auto-refresh"] + (["--apply"] if not args.dry_run else []) \
                 + (["--create-tags"] if args.create_tags else [])
             code = run("wikimasters_animated.py", *anim) or code
+        if args.only in (None, "valeur") and code != 2:
+            # relevé des prix des cartes à thème (aucun tag modifié), lu ensuite par wikimasters_valeur.py --show
+            code = run("wikimasters_valeur.py", "--auto-refresh") or code
     if args.notify:
         hours = (time.time() - start) / 3600
         if code == 0:

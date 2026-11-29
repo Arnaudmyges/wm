@@ -27,3 +27,9 @@ venv/
 # cache des images animées (wikimasters_animated.py)
 anim_cache.json
 anim_cache.tmp
+
+# relevé de valeur des cartes à thème (wikimasters_valeur.py)
+value_cache.json
+value_cache.tmp
+valeur.json
+valeur.tmp

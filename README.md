@@ -183,6 +183,20 @@ python wikimasters_animated.py --apply --create-tags   # 1re fois : crée le tag
 - `Animée` **se superpose** aux autres tags, comme `GUERRE` (voir plus bas). Le script le gère seul : un `Animée` posé à la main sur une carte sans GIF animé est retiré.
 - La surveillance (`wikimasters_watch.py`) refait ce passage à chaque lancement (`--no-animated` pour s'en passer).
 
+### Valeur des cartes à thème
+
+Une carte à thème ne reçoit aucun tag de prix. `wikimasters_valeur.py` relève donc le prix moyen des cartes à thème (C, PC, R, SR et UR ; les L valent presque toutes plus de 150) et les affiche par thème, de la plus chère à la moins chère. Il ne modifie aucun tag.
+
+```bash
+python wikimasters_valeur.py --auto-refresh        # relevé : lit la collection, demande les prix manquants
+python wikimasters_valeur.py --show                # dernier relevé, cartes à 150 ou plus, sans requête
+python wikimasters_valeur.py --show --min 300 --theme Lieux
+```
+
+- Le relevé est la dernière étape du passage complet, chaque dimanche. Ses prix sont gardés une semaine dans `value_cache.json` : le premier relevé dure environ 9 h, les suivants autant, une fois par semaine.
+- `--show` lit `valeur.json`, écrit par le dernier relevé : la réponse est immédiate.
+- Sur le serveur, `deploy/wm-valeur` (copié dans `/usr/local/bin`) fait la même chose : `ssh -t vps wm-valeur --min 300`.
+
 ### Un seul tag par carte
 
 Toutes les cartes ont **au plus un tag**, sauf `GUERRE` (partie Bataille) et `Animée` qui peuvent se superposer à n'importe quel autre. Les autres scripts ne les touchent jamais, et ils ne comptent pas : une carte `Animée` reçoit son thème, son palier ou son `Tri` comme les autres. Ordre de priorité : ton tag posé à la main (thème ou autre), puis le thème automatique, puis `Tri · …` et `Prix …`.
@@ -235,6 +249,7 @@ sudo mkdir -p /opt/wikimasters && sudo cp -r *.py themes.json requirements.txt d
 sudo python3 -m venv /opt/wikimasters/.venv && sudo /opt/wikimasters/.venv/bin/pip install -r /opt/wikimasters/requirements.txt
 sudo install -m 600 .env /etc/wikimasters.env    # ajoute WM_DATA_DIR=/var/lib/wikimasters
 sudo cp deploy/wikimasters-* /etc/systemd/system/ && sudo systemctl daemon-reload
+sudo install -m 755 deploy/wm-valeur /usr/local/bin/   # wm-valeur : valeur des cartes à thème
 sudo systemctl enable --now wikimasters-watch.timer wikimasters-full.timer
 journalctl -u wikimasters-watch -f                # suivre les passages
 ```
@@ -259,19 +274,20 @@ Chaque passage écrit un CSV dans `exports/` (séparateur `;`, s'ouvre dans Exce
 
 | Fichier | Rôle |
 |---|---|
-| `run_wikimasters.py` | lanceur : `Tri · discard`, paliers, `Tri · jamais vendu`, `Animée`, anti-veille |
+| `run_wikimasters.py` | lanceur : thèmes, `Tri · discard`, paliers, `Tri · jamais vendu`, `Animée`, relevé de valeur, anti-veille |
 | `wikimasters_discard.py` | tag `Tri · discard` des cartes bon marché |
 | `wikimasters_tiers.py` | tags de palier de prix |
 | `wikimasters_no_sales.py` | tag `Tri · jamais vendu` des cartes sans vente |
 | `wikimasters_animated.py` | tag `Animée` des cartes dont l'image est un GIF animé |
 | `wikimasters_themes.py` | tags de thème (Personnalités, Lieux, Médias…) d'après la description des cartes ; ils gagnent sur Tri et Prix |
+| `wikimasters_valeur.py` | relevé et affichage du prix des cartes à thème (aucun tag modifié) |
 | `wikimasters_clean.py` | applique « un seul tag par carte » aux cartes déjà taguées (retire palier et Tri en trop) |
 | `themes.json` | règles de classement par thème, modifiables |
 | `wikimasters_watch.py` | tags des cartes obtenues depuis le dernier passage, avec notifications |
 | `deploy/` | unités systemd pour un serveur |
 | `wikimasters_common.py` | code partagé : connexion, cache des prix, appels au site |
 | `.env` | ta configuration (secrète, non versionnée) |
-| `.wm_session.json`, `.wm_rate`, `price_cache.json`, `anim_cache.json`, `watch_state.json`, `no_sales_state.json`, `exports/` | créés par les scripts, non versionnés |
+| `.wm_session.json`, `.wm_rate`, `price_cache.json`, `value_cache.json`, `valeur.json`, `anim_cache.json`, `watch_state.json`, `no_sales_state.json`, `exports/` | créés par les scripts, non versionnés |
 
 ## Licence
 
