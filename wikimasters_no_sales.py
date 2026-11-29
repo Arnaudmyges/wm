@@ -15,7 +15,7 @@ est revérifiée après --recheck-days jours, les plus anciennes d'abord.
 
 Par défaut en DRY-RUN : rien n'est modifié, un CSV est produit dans exports/.
 
-  python wikimasters_no_sales.py                           # dry-run, raretés C,PC,R
+  python wikimasters_no_sales.py                           # dry-run, toutes raretés
   python wikimasters_no_sales.py --max-cards 0             # toutes les cartes à vérifier
   python wikimasters_no_sales.py --cache-only              # aucune requête de prix
   python wikimasters_no_sales.py --tag "sans vente"        # autre nom de tag
@@ -28,8 +28,9 @@ import json
 import sys
 import time
 
-from wikimasters_common import (COLOR_NO_SALES, DATA_DIR, NotFound, ServerError, TAG_NO_SALES, add_common_args, connect,
-                                exclusivity, free_tag_ids, has_tag, open_price_cache, sale_status, write_csv)
+from wikimasters_common import (COLOR_NO_SALES, NO_SALES_RARITIES, DATA_DIR, NotFound, ServerError, TAG_NO_SALES,
+                                add_common_args, connect, exclusivity, free_tag_ids, has_tag, open_price_cache,
+                                sale_status, write_csv)
 
 STATE_FILE = DATA_DIR / "no_sales_state.json"
 
@@ -54,7 +55,8 @@ def save_state(state):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--rarities", default="C,PC,R", help="raretés ciblées (défaut C,PC,R)")
+    ap.add_argument("--rarities", default=NO_SALES_RARITIES,
+                    help=f"raretés ciblées (défaut {NO_SALES_RARITIES} : une C, PC ou R sans vente part en discard)")
     ap.add_argument("--tag", default=TAG_NO_SALES, help=f"nom du tag (défaut '{TAG_NO_SALES}')")
     ap.add_argument("--max-cards", type=int, default=50,
                     help="nombre max de prix demandés au serveur par exécution (défaut 50, 0 = illimité)")

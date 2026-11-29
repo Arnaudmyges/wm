@@ -1,0 +1,5 @@
+#!/bin/sh
+# Affiche le dernier relevé de valeur des cartes à thème, sans aucune requête vers le site.
+# Installé dans /usr/local/bin : ssh -t vps wm-valeur [--min 300] [--theme Lieux]
+exec sudo env WM_DATA_DIR=/var/lib/wikimasters /opt/wikimasters/.venv/bin/python \
+    /opt/wikimasters/wikimasters_valeur.py --show "$@"

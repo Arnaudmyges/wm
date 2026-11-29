@@ -15,21 +15,22 @@
     ],
     "title": [
       "^liste (?:de|des|du) (?:villes|communes|villages|départements|régions|provinces)",
-      "^(?:gare|aéroport|pont|château|abbaye|cathédrale|église) (?:de|du|des|d')"
+      "^(?:gare|aéroport|port|pont|château|abbaye|cathédrale|église) (?:de|du|des|d')"
     ],
     "exclude": ["^(?:comté|état) (?:de|du) .* (?:groupe|chanteur)"]
   },
 
   "Médias et fiction": {
     "category": [
-      "^(?:(?:ancien|ancienne)\\s+)?(?:film|films|téléfilm|court métrage|long métrage|documentaire|dessin animé|film d'animation|série télévisée|série d'animation|série animée|série de films|série de romans|série littéraire|feuilleton|mini-série|émission|émission de télévision|sitcom|anime|manga|bande dessinée|comic|roman|romans|nouvelle|conte|livre|ouvrage|œuvre|pièce de théâtre|opéra|comédie musicale|ballet|album|album studio|single|chanson|titre|tournée|chaîne de télévision|saga|franchise|personnage|héros|héroïne|super-héros|univers fictif|univers de fiction)\\b"
+      "^(?:(?:ancien|ancienne)\\s+)?(?:film|films|téléfilm|court métrage|long métrage|documentaire|dessin animé|film d'animation|série télévisée|série d'animation|série animée|série de films|série de romans|série littéraire|feuilleton|mini-série|émission|émission de télévision|sitcom|anime|manga|bande dessinée|comic|roman|romans|nouvelle|conte|livre|ouvrage|œuvre|pièce de théâtre|opéra|comédie musicale|ballet|album|album studio|single|chanson|titre|tournée|chaîne de télévision|plateforme (?:vidéo|de vidéos?|de streaming)|service (?:de musique|de streaming|de vidéo)|saga|franchise|personnage|héros|héroïne|super-héros|univers fictif|univers de fiction)\\b"
     ],
     "exclude": ["jeux? vid[ée]o"]
   },
 
   "Transports": {
     "category": [
-      "^(?:(?:série|gamme|famille|lignée)\\s+de\\s+)?(?:modèles?\\s+d[e'’]\\s*)?(?:automobiles?|voitures?|moto|motos|motocyclette|scooter|vélo|bicyclette|avion|avions|hélicoptère|hélicoptères|aéronef|planeur|drone|train|trains|locomotive|automotrice|rame|tramway|métro|autobus|autocar|bus|camion|camionnette|utilitaire|monospace|berline|suv|coupé|cabriolet|roadster|véhicule|véhicules|char|blindé|navire|bateau|paquebot|cargo|ferry|voilier|yacht|sous-marin|porte-avions|croiseur|destroyer|frégate|fusée|lanceur|engin spatial)\\b"
+      "^(?:(?:série|gamme|famille|lignée)\\s+de\\s+)?(?:modèles?\\s+d[e'’]\\s*)?(?:automobiles?|voitures?|moto|motos|motocyclette|scooter|vélo|bicyclette|avion|avions|hélicoptère|hélicoptères|aéronef|planeur|drone|train|trains|locomotive|automotrice|rame|tramway|métro|autobus|autocar|bus|camion|camionnette|utilitaire|monospace|berline|suv|coupé|cabriolet|roadster|véhicule|véhicules|char|blindé|navire|bateau|paquebot|cargo|ferry|voilier|yacht|sous-marin|porte-avions|croiseur|destroyer|frégate|fusée|lanceur|engin spatial|chemin de fer|téléphérique|funiculaire)\\b",
+      "^(?:réseau|ligne|service) (?:de |d'|du )?(?:chemins? de fer|ferroviaire|ferré|transports?|tramway|métro|bus|autobus|autocar|téléphérique|trolleybus)\\b"
     ]
   },
 
@@ -45,7 +46,7 @@
 
   "Informatique": {
     "category": [
-      "^(?:(?:série|famille|ensemble|gamme)\\s+d[eu']\\s*)?(?:logiciels?|système d'exploitation|distribution (?:gnu/)?linux|noyau|langage(?: de programmation| informatique)?|forge logicielle|framework|bibliothèque logicielle|format de (?:données|fichier|représentation)|protocole|client (?:ftp|mail|de messagerie)|navigateur (?:web|internet)|moteur de recherche|moteur de rendu|base de données|microprocesseurs?|processeurs?|carte graphique|ordinateur|serveur|réseau|virtualisation|conteneur|infrastructure|plateforme|application|site web|service (?:de|en ligne|web)|algorithme|cryptographie|intelligence artificielle|laboratoire d'intelligence artificielle|fibre optique|fibre très fine)\\b"
+      "^(?:(?:série|famille|ensemble|gamme)\\s+d[eu']\\s*)?(?:logiciels?|système d'exploitation|distribution (?:gnu/)?linux|noyau|langage(?: de programmation| informatique)?|forge logicielle|framework|bibliothèque logicielle|format de (?:données|fichier|représentation)|protocole|client (?:ftp|mail|de messagerie)|navigateur (?:web|internet)|moteur de recherche|moteur de rendu|base de données|microprocesseurs?|processeurs?|carte graphique|ordinateur|serveur|réseau (?:informatique|de télécommunications?|social|sans fil|local|privé virtuel|de neurones|neuronal)|virtualisation|conteneur|infrastructure (?:informatique|logicielle|réseau|cloud|à clés publiques)|plateforme (?:informatique|logicielle|web|en ligne|de développement|cloud|de programmation)|application (?:mobile|web|informatique|logicielle|de messagerie)|site web|service (?:en ligne|web|de plateformes? informatiques?|de cloud|d'hébergement|de stockage|de messagerie|de collaboration)|algorithme|cryptographie|intelligence artificielle|laboratoire d'intelligence artificielle|fibre optique|fibre très fine)\\b"
     ],
     "title": ["\\((?:logiciel|langage|informatique)\\)$"]
   },

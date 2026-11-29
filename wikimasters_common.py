@@ -49,6 +49,14 @@ TAG_DISCARD = "Tri · discard"
 TAG_NO_SALES = "Tri · jamais vendu"
 TIER_TAG_FORMAT = "Prix {seuil:0>4}+"  # {seuil} = valeur du palier : 75 -> "Prix 0075+"
 DEFAULT_TIERS = "75,150,300,600,2400,4800"
+ALL_RARITIES = "C,PC,R,SR,UR,L"  # raretés traitées par défaut (prix, Tri, surveillance, nettoyage)
+# thèmes automatiques : SR, UR et L seulement (décision du 2026-11-29). Les C, PC et R ne reçoivent un thème
+# que de ta main ; les scripts leur posent Tri ou Prix.
+THEME_RARITIES = "SR,UR,L"
+# "Tri · jamais vendu" : SR, UR et L seulement (décision du 2026-11-29). Une C, PC ou R sans vente part en discard :
+# elle se vend rarement, et presque toujours sous 75 (étude du 29/11 sur environ 7400 cartes).
+NO_SALES_RARITIES = "SR,UR,L"
+DISCARD_THRESHOLD = 74  # discard : prix moyen <= 74, juste sous le premier palier de prix (75)
 TAG_GUERRE = "GUERRE"  # partie Bataille du jeu : se superpose aux autres tags, jamais touché
 # carte dont l'image est un GIF animé : se superpose aux autres tags, posé et retiré par wikimasters_animated.py
 TAG_ANIMATED = "Animée"
@@ -552,7 +560,9 @@ class WikiMasters:
         cards, offset = [], 0
         while True:
             page = self._supa_call("GET", "user_cards", "lisant les nouvelles cartes", params={
-                "select": "id,card_id,count,starred,is_shiny,obtained_at,snapshot_rarity,snapshot_title",
+                # description de la carte jointe : la surveillance classe par thème sans requête de plus
+                "select": "id,card_id,count,starred,is_shiny,obtained_at,snapshot_rarity,snapshot_title,"
+                          "cards(category,wikipedia_title)",
                 "user_id": f"eq.{self.auth.user_id}", "obtained_at": f"gt.{since}",
                 "snapshot_rarity": f"in.({','.join(rarities)})",
                 "order": "obtained_at.asc,id.asc", "limit": 1000, "offset": offset,
@@ -766,8 +776,27 @@ class WikiMasters:
 
 # ---------------------------------------------------------------- notifications
 
+NTFY_MAX_BYTES = 4000  # ntfy refuse un message de plus de 4096 octets (« attachments not allowed »)
+DISCORD_MAX_CHARS = 2000  # limite d'un message Discord
+
+
+def fit_lines(text, limit, size=len):
+    """Garde les premières lignes entières de text tant que size(résultat) <= limit, puis ajoute
+    « … et N autre(s) ». size mesure en caractères (Discord) ou en octets (ntfy)."""
+    if size(text) <= limit:
+        return text
+    lines = text.split("\n")
+    for keep in range(len(lines) - 1, -1, -1):
+        rest = len(lines) - keep
+        cut = "\n".join(lines[:keep] + [f"… et {rest} autre{'s' if rest > 1 else ''}"])
+        if size(cut) <= limit:
+            return cut
+    return text[:max(0, limit - 1)] + "…"  # une seule ligne trop longue (ne passe que par Discord, en caractères)
+
+
 def notify(title, body, priority=3, tags=()):
-    """Envoie un message à ntfy et/ou Discord selon .env ; une erreur d'envoi est affichée, jamais levée."""
+    """Envoie un message à ntfy et/ou Discord selon .env ; une erreur d'envoi est affichée, jamais levée.
+    Un résumé trop long est coupé au bout d'une ligne entière : mettre les lignes importantes en tête."""
     server, topic = os.environ.get("NTFY_SERVER"), os.environ.get("NTFY_TOPIC")
     if server and topic:
         headers = {"User-Agent": USER_AGENT}
@@ -776,7 +805,8 @@ def notify(title, body, priority=3, tags=()):
         try:
             # publication JSON : titre et accents passent sans encodage d'en-tête
             r = requests.post(server.rstrip("/"), json={
-                "topic": topic, "title": title, "message": body[:4000],
+                "topic": topic, "title": title,
+                "message": fit_lines(body, NTFY_MAX_BYTES, lambda s: len(s.encode("utf-8"))),
                 "priority": priority, "tags": list(tags),
             }, headers=headers, timeout=20)
             if r.status_code >= 300:
@@ -785,9 +815,7 @@ def notify(title, body, priority=3, tags=()):
             print(f"ntfy injoignable : {type(e).__name__}")
     webhook = os.environ.get("DISCORD_WEBHOOK_URL")
     if webhook:
-        content = f"**{title}**\n{body}"
-        if len(content) > 2000:  # limite d'un message Discord
-            content = content[:1990] + "\n…"
+        content = fit_lines(f"**{title}**\n{body}", DISCORD_MAX_CHARS)
         try:
             r = requests.post(webhook, json={"content": content, "allowed_mentions": {"parse": []}},
                               headers={"User-Agent": USER_AGENT}, timeout=20)
@@ -898,6 +926,12 @@ def connect(delay, auto_refresh):
 
 def card_name(card):
     return card.get("wikipedia_title") or card.get("title") or card.get("name") or card.get("label") or card.get("id", "?")
+
+
+def add_discard_args(ap):
+    """Seuil de discard, le même pour toutes les raretés."""
+    ap.add_argument("--threshold", type=float, default=DISCARD_THRESHOLD,
+                    help=f"discard si prix moyen <= seuil (défaut {DISCARD_THRESHOLD}, sous le premier palier)")
 
 
 def add_common_args(ap):

@@ -10,10 +10,11 @@ est ignorée, ses tags ne sont jamais touchés.
 
 Par défaut en DRY-RUN : rien n'est modifié, un CSV est produit dans exports/.
 
-  python wikimasters_tiers.py --rarities R                         # dry-run, paliers 75 à 4800
+  python wikimasters_tiers.py                                      # dry-run, toutes raretés, paliers 75 à 4800
+  python wikimasters_tiers.py --rarities R                         # rares seulement
   python wikimasters_tiers.py --rarities R --tiers 50,100,500      # autres paliers
   python wikimasters_tiers.py --rarities R --tag-format "val{seuil}"  # tags "val75", "val150"... (défaut "Prix {seuil:0>4}+")
-  python wikimasters_tiers.py --rarities C,PC,R --cache-only       # prix du cache seulement, aucune requête de prix
+  python wikimasters_tiers.py --cache-only                         # prix du cache seulement, aucune requête de prix
   python wikimasters_tiers.py --rarities R --apply --limit 1       # test réel sur 1 carte
 
 Voir README.md pour la configuration (.env).
@@ -21,14 +22,14 @@ Voir README.md pour la configuration (.env).
 import argparse
 import sys
 
-from wikimasters_common import (DEFAULT_TIERS, ServerError, TAG_DISCARD, TAG_NO_SALES, TIER_COLORS, TIER_TAG_FORMAT,
-                                add_common_args, card_name, connect, exclusivity, free_tag_ids, open_price_cache,
-                                tier_tag_name, write_csv)
+from wikimasters_common import (ALL_RARITIES, DEFAULT_TIERS, ServerError, TAG_DISCARD, TAG_NO_SALES, TIER_COLORS,
+                                TIER_TAG_FORMAT, add_common_args, card_name, connect, exclusivity, free_tag_ids,
+                                open_price_cache, tag_ids_of, tier_tag_name, write_csv)
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--rarities", required=True, help="raretés ciblées, ex. C,PC,R")
+    ap.add_argument("--rarities", default=ALL_RARITIES, help=f"raretés ciblées (défaut toutes : {ALL_RARITIES})")
     ap.add_argument("--tiers", default=DEFAULT_TIERS,
                     help="paliers de prix (défaut 75,150,300,600,2400,4800)")
     ap.add_argument("--max-price", type=float, default=10000,
@@ -60,6 +61,7 @@ def main():
 
     # tags remplaçables : les paliers et les Tri (périmés dès que la carte atteint un palier)
     managed = {i for _n, i in tier_tags.values()}
+    tier_ids = set(managed)
     for name in (TAG_DISCARD, TAG_NO_SALES):
         found = wm.find_tag_id(name)
         if found:
@@ -67,7 +69,7 @@ def main():
     free = free_tag_ids(wm)
 
     price_cache = open_price_cache(args.cache_ttl)
-    rows, tagged, errors, fetched, from_cache, not_cached, removed = [], 0, 0, 0, 0, 0, 0
+    rows, tagged, errors, fetched, from_cache, not_cached, removed, no_request = [], 0, 0, 0, 0, 0, 0, 0
     capped = expiring = server_down = False
     server_errors, tag_server_errors, price_errors = 0, 0, 0
 
@@ -82,6 +84,22 @@ def main():
             card_id = item.get("card_id") or card.get("id")
             uc_id = item["id"]
             r_code = card.get("rarity") or rarity
+
+            # carte déjà dans un tag qui n'est ni un palier ni un Tri (thème, tag perso) : jamais de palier,
+            # inutile de demander son prix
+            _, _, blocked = exclusivity(item, None, managed, free)
+            if blocked:
+                price = ((price_cache.get(card_id) or {}).get(r_code) or {}).get("average")
+                no_request += 1
+                reason = "déjà dans " + ", ".join(wm.tag_label(b) for b in blocked)
+                rows.append({
+                    "user_card_id": uc_id, "card_id": card_id, "nom": card_name(card),
+                    "rarete": r_code, "shiny": bool(item.get("is_shiny")),
+                    "exemplaires": item.get("count", 1), "prix_moyen": price,
+                    "palier": "", "decision": "skip", "raison": reason,
+                })
+                print(f"[skip ] {r_code:<3} {str(price):>7}  {card_name(card)}  ({reason})")
+                continue
 
             summary, price_error = price_cache.get(card_id), None
             if summary is None and args.cache_only:
@@ -118,6 +136,13 @@ def main():
                 decision, reason = "skip", f"prix aberrant ({price} > {args.max_price:g})"
             elif tier is None:
                 reason = f"{price} < {tiers[-1]:g}"
+                # prix tombé sous le premier palier : l'ancien palier est faux. Le discard l'a déjà remplacé,
+                # sauf pour une carte qu'il ne tague pas (favori, shiny, échange en cours) : on le retire
+                old = sorted(tier_ids & tag_ids_of(item))
+                if old:
+                    stale = [(wm.tag_label(i), i) for i in old]
+                    decision = "untag"
+                    reason += f", retire {', '.join(n for n, _ in stale)}"
             else:
                 need_add, stale_ids, blocked = exclusivity(item, tag_id, managed, free)
                 # anciens paliers et tags Tri de la carte, retirés pour ne garder que le bon
@@ -131,7 +156,7 @@ def main():
                     if stale:
                         reason += f", retire {', '.join(n for n, _ in stale)}"
 
-            if decision == "tag" and args.apply:
+            if decision in ("tag", "untag") and args.apply:
                 if args.limit and tagged >= args.limit:
                     decision, reason = "keep", "limite atteinte"
                 else:
@@ -174,8 +199,9 @@ def main():
 
     out = write_csv(rows, "tiers")
 
-    n_tag = sum(r["decision"] == "tag" for r in rows)
-    print(f"\n{len(rows)} cartes analysées, {fetched} articles interrogés, {from_cache} prix lus depuis le cache")
+    n_tag = sum(r["decision"] in ("tag", "untag") for r in rows)
+    print(f"\n{len(rows)} cartes analysées, {fetched} articles interrogés, {from_cache} prix lus depuis le cache, "
+          f"{no_request} carte(s) déjà dans un thème ou un tag perso, sans demander leur prix")
     if args.cache_only:
         print(f"{not_cached} cartes sautées car absentes du cache (--cache-only)")
     if capped:
