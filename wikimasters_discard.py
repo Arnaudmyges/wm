@@ -16,6 +16,7 @@ n'est pas taguée.
   python wikimasters_discard.py --rarities R --max-cards 0  # toutes les rares
   python wikimasters_discard.py --apply --limit 1        # test réel sur 1 carte
   python wikimasters_discard.py --apply --auto-refresh   # vrai passage, token renouvelé tout seul
+  python wikimasters_discard.py --apply --batch 1        # écriture carte par carte (défaut : lots de 50)
 
 Voir README.md pour la configuration (.env).
 """
@@ -23,8 +24,9 @@ import argparse
 import sys
 
 from wikimasters_common import (ALL_RARITIES, COLOR_DISCARD, DEFAULT_TIERS, NO_SALES_RARITIES, TAG_DISCARD,
-                                TAG_NO_SALES, ServerError, add_common_args, add_discard_args, card_name, connect, exclusivity,
-                                free_tag_ids, has_tag, open_price_cache, sale_status, tier_tag_name, write_csv)
+                                TAG_NO_SALES, ServerError, add_common_args, add_discard_args, card_name, connect,
+                                exclusivity, free_tag_ids, has_tag, open_price_cache, sale_status, tier_tag_name,
+                                write_csv)
 
 
 def main():
@@ -36,6 +38,8 @@ def main():
     ap.add_argument("--max-cards", type=int, default=50,
                     help="nombre max de cartes dont le prix est demandé au serveur par exécution ; "
                          "les cartes servies par le cache ne comptent pas (défaut 50, 0 = illimité)")
+    ap.add_argument("--batch", type=int, default=50,
+                    help="nombre de discards écrits par requête (défaut 50 ; 1 = carte par carte)")
     add_common_args(ap)
     args = ap.parse_args()
 
@@ -55,6 +59,47 @@ def main():
     capped = expiring = server_down = False
     # séries d'erreurs serveur consécutives, séparées : un prix réussi ne doit pas masquer des échecs de tag
     server_errors, tag_server_errors, price_errors = 0, 0, 0  # série prix / série tags / total prix
+
+    batch = []  # discards en attente d'écriture groupée : [(user_card_id, ids des tags à retirer, ligne du rapport)]
+
+    def flush():
+        """Écrit les discards en attente : pose groupée de "Tri · discard", puis retrait groupé des anciens tags
+        (palier, jamais vendu). Pose avant retrait : en cas d'échec, la carte garde au moins un tag."""
+        nonlocal tagged, removed, errors, tag_server_errors
+        if not batch:
+            return
+        done = []
+        try:
+            ok, _err = wm.add_tags_bulk([(u, tag_id) for u, _, _ in batch]) if len(batch) > 1 else (False, "")
+            if ok:
+                done = list(batch)
+            else:  # lot refusé, ou une seule carte : un par un
+                for b in batch:
+                    ok1, err1 = wm.add_tag(b[0], tag_id)
+                    if ok1:
+                        done.append(b)
+                    else:
+                        errors += 1
+                        b[2]["decision"], b[2]["raison"] = "error", err1
+            tagged += len(done)
+            by_tag = {}  # un retrait groupé par tag : le filtre croise cartes et tags
+            for u, stale, _ in done:
+                for i in stale:
+                    by_tag.setdefault(i, []).append(u)
+            for i, ucs in by_tag.items():
+                ok2, err2 = wm.remove_tags_bulk([(u, i) for u in ucs]) if len(ucs) > 1 else wm.remove_tag(ucs[0], i)
+                if ok2:
+                    removed += len(ucs)
+                else:
+                    print(f"Retrait de {wm.tag_label(i)} refusé pour {len(ucs)} carte(s) : {err2}")
+            tag_server_errors = 0
+        except ServerError as e:
+            # surcharge / panne serveur : pas de nouvel essai, compte dans la série d'erreurs serveur
+            tag_server_errors += 1
+            for b in batch:
+                if b not in done:
+                    b[2]["decision"], b[2]["raison"] = "error", f"erreur tag ({e})"
+        batch.clear()
 
     for rarity in [r.strip() for r in args.rarities.split(",") if r.strip()]:
         if capped or expiring or server_down:
@@ -126,38 +171,22 @@ def main():
             else:
                 reason = f"{price} > {args.threshold:g}"
 
-            if decision == "discard" and args.apply:
-                if args.limit and tagged >= args.limit:
-                    decision, reason = "keep", "limite atteinte"
-                else:
-                    try:
-                        # pose avant retrait : en cas d'échec, la carte garde au moins un tag
-                        ok, err = wm.add_tag(uc_id, tag_id)
-                        for stale_id in stale_ids if ok else []:
-                            ok, err = wm.remove_tag(uc_id, stale_id)
-                            if not ok:
-                                break
-                            removed += 1
-                    except ServerError as e:
-                        # surcharge / panne serveur : pas de nouvel essai, compte dans la série d'erreurs serveur
-                        tag_server_errors += 1
-                        decision, reason = "error", f"erreur tag ({e})"
-                    else:
-                        if ok:
-                            tagged += 1
-                            tag_server_errors = 0
-                        else:
-                            errors += 1
-                            decision, reason = "error", err
+            if decision == "discard" and args.apply and args.limit and tagged + len(batch) >= args.limit:
+                decision, reason = "keep", "limite atteinte"
 
             name = card_name(card)
-            rows.append({
+            row = {
                 "user_card_id": uc_id, "card_id": card_id, "nom": name,
                 "rarete": r_code, "shiny": shiny, "favori": bool(item.get("starred")),
                 "exemplaires": item.get("count", 1), "prix_moyen": price,
                 "decision": decision, "raison": reason,
-            })
+            }
+            rows.append(row)
             print(f"[{decision:7}] {r_code:<3} {str(price):>5}  {name}  ({reason})")
+            if decision == "discard" and args.apply:
+                batch.append((uc_id, stale_ids, row))
+                if len(batch) >= max(1, args.batch):
+                    flush()
 
             if errors >= 3:
                 sys.exit("3 erreurs de pose de tag : arrêt. Vérifie le payload de user_card_tags.")
@@ -168,6 +197,8 @@ def main():
             print(f"Erreur serveur sur la page de collection : {wm.collection_error}")
             server_down = True
 
+    if args.apply:
+        flush()
     out = write_csv(rows, "discard")
 
     n_discard = sum(r["decision"] == "discard" for r in rows)
