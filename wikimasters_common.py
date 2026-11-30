@@ -29,8 +29,18 @@ SITE = "https://www.wiki-masters.com"
 PAGE_SIZE = 50
 USER_AGENT = "wikimasters-tools/1.0"
 CACHE_TTL = 24 * 3600  # secondes
-# plafond d'appels au site et à Supabase, tous scripts confondus (partagé via DATA_DIR)
-MAX_CALLS_PER_MIN = 5
+# plafond d'appels au site et à Supabase, tous scripts confondus (partagé via DATA_DIR).
+# 10 depuis le 2026-11-30 (5 avant) ; le site avait bloqué à 30 par minute (403 automation_limit).
+# Réglable par WM_MAX_CALLS_PER_MIN (.env ou environnement), lu à chaque appel.
+MAX_CALLS_PER_MIN = 10
+
+
+def max_calls_per_min():
+    try:
+        value = float(os.environ.get("WM_MAX_CALLS_PER_MIN") or MAX_CALLS_PER_MIN)
+    except ValueError:
+        value = MAX_CALLS_PER_MIN
+    return min(max(value, 1), 20)  # garde-fou : jamais plus de 20 par minute
 RATE_FILE = ".wm_rate"  # date du dernier créneau réservé
 # arrêt propre avant expiration du token : couvre les ~3 requêtes possibles entre deux vérifications,
 # chacune avec attente de son créneau (jusqu'à 24 s si deux scripts tournent) et 20 s de timeout
@@ -107,12 +117,12 @@ def file_lock(path: Path):
 
 
 def rate_limit(min_interval=0.0):
-    """Attend son tour avant un appel : au plus MAX_CALLS_PER_MIN par minute, tous scripts confondus.
+    """Attend son tour avant un appel : au plus max_calls_per_min() par minute, tous scripts confondus.
 
     Chaque appel réserve le créneau suivant (dernier créneau + intervalle) dans un fichier partagé,
     puis attend ce créneau : deux scripts lancés en même temps se partagent le même plafond.
     """
-    interval = max(60 / MAX_CALLS_PER_MIN + 0.1, min_interval)  # +0,1 s : jamais 11 appels dans 60 s pile
+    interval = max(60 / max_calls_per_min() + 0.1, min_interval)  # +0,1 s : jamais un appel de trop dans 60 s pile
     with file_lock(DATA_DIR / f"{RATE_FILE}.lock"):
         path = DATA_DIR / RATE_FILE
         try:
@@ -446,7 +456,7 @@ class AnimCache:
         if url in self.data:
             return self.data[url]
         if self.fetched:
-            time.sleep(1)  # politesse envers Wikimedia (hors du plafond de 5 requêtes par minute du site)
+            time.sleep(1)  # politesse envers Wikimedia (hors du plafond de requêtes par minute du site)
         self.fetched += 1
         result = fetch_gif_animated(url, self.session)
         if result is not None:
@@ -940,7 +950,7 @@ def add_common_args(ap):
     ap.add_argument("--limit", type=int, default=0, help="nombre max de cartes modifiées (0 = illimité)")
     ap.add_argument("--create-tags", action="store_true", help="crée les tags manquants dans le jeu")
     ap.add_argument("--delay", type=float, default=2.0, help="pause minimale entre requêtes en secondes (défaut 2) ; de toute façon, "
-                         f"{MAX_CALLS_PER_MIN} requêtes par minute au plus, tous scripts confondus")
+                         f"{max_calls_per_min():g} requêtes par minute au plus, tous scripts confondus")
     ap.add_argument("--cache-ttl", type=float, default=CACHE_TTL / 3600,
                     help="durée de validité des prix en cache, en heures (défaut 24)")
     ap.add_argument("--auto-refresh", action="store_true",

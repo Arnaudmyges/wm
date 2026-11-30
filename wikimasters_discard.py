@@ -115,7 +115,7 @@ def main():
             shiny = bool(item.get("is_shiny"))
 
             # carte déjà dans un thème ou un tag perso : ni discard ni palier, inutile de dépenser une requête
-            # (5 par minute au plus) pour son prix. Les autres (Tri, palier, favori, shiny...) gardent leur
+            # (10 par minute au plus) pour son prix. Les autres (Tri, palier, favori, shiny...) gardent leur
             # demande : les paliers relisent ce prix en cache pour passer un discard à un palier si besoin
             _, _, themed = exclusivity(item, tag_id, price_tags, free)
             early = "déjà dans " + ", ".join(wm.tag_label(b) for b in themed) if themed else ""

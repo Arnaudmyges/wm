@@ -12,7 +12,7 @@ Deux modes :
 Le relevé garde ses prix 7 jours dans value_cache.json, à part du cache des autres scripts (48 h) : il
 est relancé chaque dimanche par run_wikimasters.py, et chaque prix n'est demandé qu'une fois par semaine.
 Il réutilise aussi les prix encore frais du cache des autres scripts. Premier relevé : environ 9 h pour
-2750 cartes à thème, à 5 requêtes par minute au plus.
+2750 cartes à thème, à 10 requêtes par minute au plus.
 
 Voir README.md pour la configuration (.env).
 """
