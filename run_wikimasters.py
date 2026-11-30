@@ -82,7 +82,7 @@ def main():
     ap.add_argument("--only", choices=["themes", "discard", "tiers", "no-sales", "animated", "valeur"],
                     help="ne lance qu'une des étapes")
     ap.add_argument("--create-tags", action="store_true", help="crée les tags manquants dans le jeu")
-    # 48 h : à 5 requêtes par minute, le discard d'une grosse collection dure plus de 24 h,
+    # 48 h : au plafond de requêtes par minute, le discard d'une grosse collection dure plus de 24 h,
     # et les paliers et « jamais vendu » relisent ses prix en cache
     ap.add_argument("--cache-ttl", type=float, default=48, help="validité des prix en cache, en heures (défaut 48)")
     ap.add_argument("--notify", action="store_true", help="prévient sur ntfy / Discord à la fin du passage")

@@ -21,7 +21,7 @@ règles retrouvent, et lesquelles elles ratent. C'est la mesure à regarder avan
   python wikimasters_themes.py --apply --limit 2        # test réel sur 2 cartes
   python wikimasters_themes.py --apply --batch 100      # écriture groupée (à tester d'abord avec --limit 2)
 
-Lecture : 50 cartes par page, à 5 requêtes par minute au plus (environ 30 min pour 7000 cartes).
+Lecture : 50 cartes par page, à 10 requêtes par minute au plus (environ 15 min pour 7000 cartes).
 
 Voir README.md pour la configuration (.env).
 """

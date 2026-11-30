@@ -10,11 +10,11 @@ Et, quel que soit le prix, **`Animée`** sur les cartes dont l'image est un GIF 
 
 Ils ne font que poser et retirer ces tags. Ils ne vendent, ne recyclent et n'échangent jamais rien : c'est toi qui décides ensuite dans le jeu, en filtrant par tag.
 
-> Projet perso, non officiel, sans lien avec WikiMasters. Il utilise ton compte avec ton propre cookie de connexion : à toi de voir si ça te convient. Les scripts font **au plus 5 requêtes par minute, tous scripts confondus**, pour ne pas charger le site.
+> Projet perso, non officiel, sans lien avec WikiMasters. Il utilise ton compte avec ton propre cookie de connexion : à toi de voir si ça te convient. Les scripts font **au plus 10 requêtes par minute, tous scripts confondus**, pour ne pas charger le site.
 
 ## Ce qui est protégé
 
-- **5 requêtes par minute au plus**, tous scripts confondus : chaque appel au site ou à Supabase attend son créneau, partagé via le fichier `.wm_rate` du dossier de données. Le passage complet et la surveillance lancés en même temps restent sous ce plafond. Ça ne vaut que sur une même machine : ne lance pas les scripts depuis deux ordinateurs à la fois.
+- **10 requêtes par minute au plus**, tous scripts confondus : chaque appel au site ou à Supabase attend son créneau, partagé via le fichier `.wm_rate` du dossier de données. Le plafond se règle avec `WM_MAX_CALLS_PER_MIN` dans `.env` (20 au plus) ; il était de 5 jusqu'au 30/11/2026, et le site avait bloqué les scripts à 30 par minute (`403 automation_limit`). Le passage complet et la surveillance lancés en même temps restent sous ce plafond. Ça ne vaut que sur une même machine : ne lance pas les scripts depuis deux ordinateurs à la fois.
 - **Simulation par défaut** : sans `--apply`, rien n'est modifié, tu obtiens juste un rapport CSV dans `exports/`.
 - Jamais de `Tri · discard` sur les **favoris**, les **shiny** ni les cartes **en cours d'échange**.
 - Les SR, UR et L **sans aucune vente** ne sont jamais taguées `Tri · discard` : elles reçoivent `Tri · jamais vendu` à la place.
@@ -112,7 +112,7 @@ Options utiles :
 
 ### Durée
 
-Le premier passage demande le prix de chaque carte au site, à 5 requêtes par minute au plus, soit moins de 300 cartes par heure : compte une journée pour une grosse collection. Les prix sont gardés 48 h dans `price_cache.json` (24 h pour les scripts lancés seuls), donc un nouveau passage peu après va beaucoup plus vite.
+Le premier passage demande le prix de chaque carte au site, à 10 requêtes par minute au plus, soit moins de 600 cartes par heure : compte une demi-journée pour une grosse collection. Les prix sont gardés 48 h dans `price_cache.json` (24 h pour les scripts lancés seuls), donc un nouveau passage peu après va beaucoup plus vite.
 
 Tu peux arrêter à tout moment avec `Ctrl+C` : tout ce qui a été fait reste fait, et le passage suivant reprend avec les prix déjà en cache.
 
@@ -163,7 +163,7 @@ python wikimasters_themes.py --apply --batch 100   # écriture groupée, 100 tag
 - Le rapport compare les règles à tes cartes déjà classées : combien sont retrouvées, lesquelles sont ratées. À lire avant `--apply`.
 - Une carte qu'aucune règle ne reconnaît reste sans thème. Le rapport liste les débuts de description les plus fréquents sans règle : c'est la liste de ce qu'il reste à ajouter dans `themes.json`.
 - `--batch 100` envoie plusieurs tags par requête, ce qui évite des heures d'écriture. Teste-le d'abord avec `--limit 2` ; si le site refuse le lot, le script retombe sur l'écriture une par une.
-- La lecture de la collection prend environ 30 min pour 7000 cartes (50 cartes par page, 5 requêtes par minute).
+- La lecture de la collection prend environ 15 min pour 7000 cartes (50 cartes par page, 10 requêtes par minute).
 
 Les noms des thèmes dans `themes.json` doivent être ceux de tes tags dans le jeu (ou lance une fois avec `--create-tags`).
 
@@ -213,14 +213,14 @@ python wikimasters_clean.py --apply                # nettoyage complet (retraits
 
 ## Sur un serveur : surveillance continue
 
-`wikimasters_watch.py` ne traite que les cartes obtenues depuis son dernier passage (packs, récompenses…). Une carte reconnue par `themes.json` reçoit son thème, sans requête de prix. Les autres reçoivent directement `Tri · discard`, leur palier ou, pour une SR, UR ou L sans vente, `Tri · jamais vendu`, avec les mêmes protections que les autres scripts. Lancé toutes les heures, il tague les nouvelles cartes peu après leur arrivée. Il lui faut une requête de prix par carte non classée par thème, et les tags sont posés par lots de 50 en une seule requête (`--batch` pour changer, `--batch 1` pour écrire carte par carte ; si le site refuse un lot, il retombe sur l’écriture carte par carte). Le discard écrit lui aussi par lots de 50. Au plafond de 5 requêtes par minute, ça fait près de 300 cartes par heure, de quoi suivre un compte PRO qui ouvre tous ses paquets (environ 100 cartes par heure). Il met ensuite à jour `Animée` sur toute la collection (voir [Cartes animées](#cartes-animées)).
+`wikimasters_watch.py` ne traite que les cartes obtenues depuis son dernier passage (packs, récompenses…). Une carte reconnue par `themes.json` reçoit son thème, sans requête de prix. Les autres reçoivent directement `Tri · discard`, leur palier ou, pour une SR, UR ou L sans vente, `Tri · jamais vendu`, avec les mêmes protections que les autres scripts. Lancé toutes les heures, il tague les nouvelles cartes peu après leur arrivée. Il lui faut une requête de prix par carte non classée par thème, et les tags sont posés par lots de 50 en une seule requête (`--batch` pour changer, `--batch 1` pour écrire carte par carte ; si le site refuse un lot, il retombe sur l’écriture carte par carte). Le discard écrit lui aussi par lots de 50. Au plafond de 10 requêtes par minute, ça fait près de 600 cartes par heure, de quoi suivre un compte PRO qui ouvre tous ses paquets (environ 100 cartes par heure). Il met ensuite à jour `Animée` sur toute la collection (voir [Cartes animées](#cartes-animées)).
 
 ```bash
 python wikimasters_watch.py                                   # simulation, cartes des dernières 24 h au 1er passage
 python wikimasters_watch.py --apply --auto-refresh --notify   # vrai passage, avec résumé envoyé
 ```
 
-Les prix bougent : un passage complet régulier (`run_wikimasters.py`) reste utile pour mettre à jour les paliers et retirer `Tri · jamais vendu` des cartes vendues depuis. Compte environ 25 h pour 7000 cartes, un peu plus si la surveillance tourne en même temps : les deux se partagent les 5 requêtes par minute.
+Les prix bougent : un passage complet régulier (`run_wikimasters.py`) reste utile pour mettre à jour les paliers et retirer `Tri · jamais vendu` des cartes vendues depuis. Compte environ 13 h pour 7000 cartes, un peu plus si la surveillance tourne en même temps : les deux se partagent les 10 requêtes par minute.
 
 ### Notifications
 
