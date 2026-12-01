@@ -10,7 +10,8 @@ Deux modes :
   python wikimasters_valeur.py --show --theme Lieux    # un seul thème
 
 Le relevé garde ses prix 7 jours dans value_cache.json, à part du cache des autres scripts (48 h) : il
-est relancé chaque dimanche par run_wikimasters.py, et chaque prix n'est demandé qu'une fois par semaine.
+est relancé chaque nuit par run_wikimasters.py : il ajoute les nouvelles cartes à thème, et chaque prix
+n'est redemandé qu'au bout de 6 jours et demi.
 Il réutilise aussi les prix encore frais du cache des autres scripts. Premier relevé : environ 9 h pour
 2750 cartes à thème, à 10 requêtes par minute au plus.
 
@@ -33,7 +34,7 @@ MIN_PRICE = 150
 def show(args):
     """Affiche le dernier relevé, sans requête vers le site."""
     if not REPORT_FILE.exists():
-        sys.exit("Aucun relevé pour l'instant : il est fait chaque dimanche par le passage complet "
+        sys.exit("Aucun relevé pour l'instant : il est fait chaque nuit par le passage complet "
                  "(ou python wikimasters_valeur.py --auto-refresh).")
     report = json.loads(REPORT_FILE.read_text(encoding="utf-8"))
     cards = report["cards"]
@@ -143,7 +144,7 @@ def main():
     ap.add_argument("--rarities", default=VALUE_RARITIES, help=f"raretés relevées (défaut {VALUE_RARITIES})")
     ap.add_argument("--max-cards", type=int, default=0, help="nombre max de prix demandés (défaut 0 = illimité)")
     ap.add_argument("--cache-ttl", type=float, default=7 * 24 - 12,
-                    help="validité des prix du relevé, en heures (défaut 156 : redemandés chaque dimanche)")
+                    help="validité des prix du relevé, en heures (défaut 156 : redemandés au bout de 6,5 jours)")
     ap.add_argument("--fresh-ttl", type=float, default=48,
                     help="âge max des prix repris du cache des autres scripts, en heures (défaut 48)")
     ap.add_argument("--delay", type=float, default=2.0, help="pause minimale entre requêtes en secondes")
