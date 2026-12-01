@@ -1,8 +1,8 @@
 [Unit]
-Description=WikiMasters : passage complet chaque dimanche à 1 h
+Description=WikiMasters : passage complet chaque nuit à 3 h (UTC)
 
 [Timer]
-OnCalendar=Sun *-*-* 01:00:00
+OnCalendar=*-*-* 03:00:00
 Persistent=true
 
 [Install]

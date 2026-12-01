@@ -193,7 +193,7 @@ python wikimasters_valeur.py --show                # dernier relevé, cartes à 
 python wikimasters_valeur.py --show --min 300 --theme Lieux
 ```
 
-- Le relevé est la dernière étape du passage complet, chaque dimanche. Ses prix sont gardés une semaine dans `value_cache.json` : le premier relevé dure environ 9 h, les suivants autant, une fois par semaine.
+- Le relevé est la dernière étape du passage complet, chaque nuit. Il ajoute les nouvelles cartes à thème, et ses prix sont gardés 6 jours et demi dans `value_cache.json` : le premier relevé dure environ 9 h, ensuite chaque prix n'est redemandé qu'une fois par semaine.
 - `--show` lit `valeur.json`, écrit par le dernier relevé : la réponse est immédiate.
 - Sur le serveur, `deploy/wm-valeur` (copié dans `/usr/local/bin`) fait la même chose : `ssh -t vps wm-valeur --min 300`.
 
@@ -242,7 +242,7 @@ Le dossier `deploy/` contient les unités :
 | Unité | Rôle |
 |---|---|
 | `wikimasters-watch.timer` | lance `wikimasters_watch.py` toutes les heures |
-| `wikimasters-full.timer` | lance le passage complet chaque dimanche à 1 h |
+| `wikimasters-full.timer` | lance le passage complet chaque nuit à 3 h (UTC), environ 2 h depuis le 01/12/2026 (le dimanche à 1 h avant) |
 
 ```bash
 sudo mkdir -p /opt/wikimasters && sudo cp -r *.py themes.json requirements.txt deploy /opt/wikimasters/
