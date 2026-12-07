@@ -8,6 +8,9 @@ Deux modes :
   python wikimasters_valeur.py --show                  # affiche le dernier relevé, sans aucune requête
   python wikimasters_valeur.py --show --min 300        # autre seuil (défaut 150)
   python wikimasters_valeur.py --show --theme Lieux    # un seul thème
+  python wikimasters_valeur.py --show --rarities L     # une ou plusieurs raretés (ex. SR,UR)
+
+--show donne d'abord la valeur totale (prix moyen × exemplaires) des cartes retenues par --rarities et --theme.
 
 Le relevé garde ses prix 7 jours dans value_cache.json, à part du cache des autres scripts (48 h) : il
 est relancé chaque nuit par run_wikimasters.py : il ajoute les nouvelles cartes à thème, et chaque prix
@@ -22,13 +25,34 @@ import json
 import sys
 from datetime import datetime, timezone
 
-from wikimasters_common import DATA_DIR, PriceCache, ServerError, card_name, connect, has_tag, write_csv
+from wikimasters_common import ALL_RARITIES, DATA_DIR, PriceCache, ServerError, card_name, connect, has_tag, write_csv
 from wikimasters_themes import THEMES_FILE, load_rules
 
-VALUE_RARITIES = "C,PC,R,SR,UR"  # les L valent presque toutes plus de 150 : pas besoin de les suivre
+VALUE_RARITIES = ALL_RARITIES  # toutes, L comprises : ce sont souvent les cartes à thème les plus chères
 REPORT_FILE = DATA_DIR / "valeur.json"
 VALUE_CACHE = DATA_DIR / "value_cache.json"
 MIN_PRICE = 150
+
+
+def fmt(x):
+    """Nombre entier avec espaces entre milliers : 196 082."""
+    return f"{x:,.0f}".replace(",", " ")
+
+
+def print_total(cards, wanted, theme=None):
+    """Valeur totale (prix moyen × exemplaires) des cartes retenues par --rarities et --theme, --min ignoré."""
+    kept = [c for c in cards if c["rarete"].upper() in wanted and (not theme or c["theme"] == theme)]
+    priced = [c for c in kept if c["prix"] is not None]
+    unpriced = sum(c["exemplaires"] for c in kept if c["prix"] is None)
+    by_rarity = {}
+    for c in priced:
+        by_rarity[c["rarete"]] = by_rarity.get(c["rarete"], 0) + c["prix"] * c["exemplaires"]
+    total = sum(by_rarity.values())
+    print(f"Valeur totale{f' ({theme})' if theme else ''} : {fmt(total)} "
+          f"({sum(c['exemplaires'] for c in priced)} exemplaire(s) au prix moyen du marché"
+          + (f", {unpriced} sans prix non compté(s)" if unpriced else "") + ")")
+    if len(by_rarity) > 1:
+        print("  " + " | ".join(f"{r} {fmt(v)}" for r, v in sorted(by_rarity.items(), key=lambda t: -t[1])))
 
 
 def show(args):
@@ -39,12 +63,21 @@ def show(args):
     report = json.loads(REPORT_FILE.read_text(encoding="utf-8"))
     cards = report["cards"]
     priced = [c for c in cards if c["prix"] is not None]
-    top = [c for c in priced if c["prix"] >= args.min and (not args.theme or c["theme"] == args.theme)]
+    wanted = {r.strip().upper() for r in args.rarities.split(",") if r.strip()}
+    top = [c for c in priced if c["prix"] >= args.min and c["rarete"].upper() in wanted
+           and (not args.theme or c["theme"] == args.theme)]
     print(f"Relevé du {report['at']} : {len(cards)} cartes à thème ({report['rarities']}), "
           f"{len(priced)} avec un prix.")
     if not report.get("complete", True):
         print("Relevé incomplet (arrêt en cours de route) : certaines cartes manquent.")
-    print(f"À {args.min:g} ou plus : {len(top)} carte(s), {sum(c['exemplaires'] for c in top)} exemplaire(s).")
+    surveyed = {r.strip().upper() for r in report["rarities"].split(",")}
+    if wanted - surveyed:
+        print(f"Pas encore relevé dans ce relevé : {', '.join(sorted(wanted - surveyed))} "
+              "(le prochain passage complet les ajoutera).")
+    if wanted < surveyed:
+        print(f"Raretés affichées : {', '.join(r for r in report['rarities'].split(',') if r.strip().upper() in wanted)}")
+    print_total(cards, wanted, args.theme)
+    print(f"\nÀ {args.min:g} ou plus : {len(top)} carte(s), {sum(c['exemplaires'] for c in top)} exemplaire(s).")
     for theme in report["themes"]:
         group = sorted((c for c in top if c["theme"] == theme), key=lambda c: -c["prix"])
         if not group:
@@ -141,7 +174,7 @@ def main():
     ap.add_argument("--show", action="store_true", help="affiche le dernier relevé, sans requête")
     ap.add_argument("--min", type=float, default=MIN_PRICE, help=f"prix moyen minimal affiché (défaut {MIN_PRICE})")
     ap.add_argument("--theme", help="n'affiche qu'un thème (ex. Lieux)")
-    ap.add_argument("--rarities", default=VALUE_RARITIES, help=f"raretés relevées (défaut {VALUE_RARITIES})")
+    ap.add_argument("--rarities", default=VALUE_RARITIES, help=f"raretés relevées, ou affichées avec --show (défaut toutes : {VALUE_RARITIES})")
     ap.add_argument("--max-cards", type=int, default=0, help="nombre max de prix demandés (défaut 0 = illimité)")
     ap.add_argument("--cache-ttl", type=float, default=7 * 24 - 12,
                     help="validité des prix du relevé, en heures (défaut 156 : redemandés au bout de 6,5 jours)")
