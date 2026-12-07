@@ -10,6 +10,8 @@ Deux modes :
   python wikimasters_valeur.py --show --theme Lieux    # un seul thème
   python wikimasters_valeur.py --show --rarities L     # une ou plusieurs raretés (ex. SR,UR)
 
+--show donne d'abord la valeur totale (prix moyen × exemplaires) des cartes retenues par --rarities et --theme.
+
 Le relevé garde ses prix 7 jours dans value_cache.json, à part du cache des autres scripts (48 h) : il
 est relancé chaque nuit par run_wikimasters.py : il ajoute les nouvelles cartes à thème, et chaque prix
 n'est redemandé qu'au bout de 6 jours et demi.
@@ -30,6 +32,27 @@ VALUE_RARITIES = ALL_RARITIES  # toutes, L comprises : ce sont souvent les carte
 REPORT_FILE = DATA_DIR / "valeur.json"
 VALUE_CACHE = DATA_DIR / "value_cache.json"
 MIN_PRICE = 150
+
+
+def fmt(x):
+    """Nombre entier avec espaces entre milliers : 196 082."""
+    return f"{x:,.0f}".replace(",", " ")
+
+
+def print_total(cards, wanted, theme=None):
+    """Valeur totale (prix moyen × exemplaires) des cartes retenues par --rarities et --theme, --min ignoré."""
+    kept = [c for c in cards if c["rarete"].upper() in wanted and (not theme or c["theme"] == theme)]
+    priced = [c for c in kept if c["prix"] is not None]
+    unpriced = sum(c["exemplaires"] for c in kept if c["prix"] is None)
+    by_rarity = {}
+    for c in priced:
+        by_rarity[c["rarete"]] = by_rarity.get(c["rarete"], 0) + c["prix"] * c["exemplaires"]
+    total = sum(by_rarity.values())
+    print(f"Valeur totale{f' ({theme})' if theme else ''} : {fmt(total)} "
+          f"({sum(c['exemplaires'] for c in priced)} exemplaire(s) au prix moyen du marché"
+          + (f", {unpriced} sans prix non compté(s)" if unpriced else "") + ")")
+    if len(by_rarity) > 1:
+        print("  " + " | ".join(f"{r} {fmt(v)}" for r, v in sorted(by_rarity.items(), key=lambda t: -t[1])))
 
 
 def show(args):
@@ -53,7 +76,8 @@ def show(args):
               "(le prochain passage complet les ajoutera).")
     if wanted < surveyed:
         print(f"Raretés affichées : {', '.join(r for r in report['rarities'].split(',') if r.strip().upper() in wanted)}")
-    print(f"À {args.min:g} ou plus : {len(top)} carte(s), {sum(c['exemplaires'] for c in top)} exemplaire(s).")
+    print_total(cards, wanted, args.theme)
+    print(f"\nÀ {args.min:g} ou plus : {len(top)} carte(s), {sum(c['exemplaires'] for c in top)} exemplaire(s).")
     for theme in report["themes"]:
         group = sorted((c for c in top if c["theme"] == theme), key=lambda c: -c["prix"])
         if not group:

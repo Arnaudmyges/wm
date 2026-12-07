@@ -196,6 +196,7 @@ python wikimasters_valeur.py --show --rarities L    # une ou plusieurs raretés 
 
 - Le relevé est la dernière étape du passage complet, chaque nuit. Il ajoute les nouvelles cartes à thème, et ses prix sont gardés 6 jours et demi dans `value_cache.json` : le premier relevé dure environ 9 h, ensuite chaque prix n'est redemandé qu'une fois par semaine.
 - `--show` lit `valeur.json`, écrit par le dernier relevé : la réponse est immédiate.
+- `--show` commence par la valeur totale des cartes à thème (prix moyen × exemplaires, détail par rareté). Elle suit `--rarities` et `--theme`, mais pas `--min`. C'est une estimation au prix moyen des ventes, pas ce que rapporterait une revente en bloc. Les cartes sans prix ne sont pas comptées, et les cartes hors thème ne sont pas relevées.
 - Sur le serveur, `deploy/wm-valeur` (copié dans `/usr/local/bin`) fait la même chose : `ssh -t vps wm-valeur --min 300 --rarities L`.
 
 ### Un seul tag par carte
