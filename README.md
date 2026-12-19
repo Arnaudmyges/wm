@@ -197,6 +197,30 @@ python wikimasters_valeur.py --show --min 300 --theme Lieux
 - `--show` lit `valeur.json`, écrit par le dernier relevé : la réponse est immédiate.
 - Sur le serveur, `deploy/wm-valeur` (copié dans `/usr/local/bin`) fait la même chose : `ssh -t vps wm-valeur --min 300`.
 
+### Discarder les communes
+
+Le site n'affiche plus `Tri · discard` filtré sur les C (« La recherche a pris trop de temps ») : il y a trop de communes. `wikimasters_jeter.py` fait le même discard que le bouton du site, carte par carte, sans passer par cet affichage. **Le discard est sans retour.**
+
+```bash
+python wikimasters_jeter.py                               # simulation : nombre de cartes, durée, CSV
+python wikimasters_jeter.py --apply --limit 1             # vrai test sur une seule carte
+python wikimasters_jeter.py --apply --yes --auto-refresh  # tout (--yes obligatoire sans --limit)
+```
+
+- Par défaut, les C taguées `Tri · discard` seulement (`--rarities C,PC` pour d'autres raretés).
+- Jamais discardées, seulement listées : favoris, shiny, cartes en cours d'échange, et cartes qui portent un autre tag que `Tri · discard` (`GUERRE`, `Animée`, thème, tag à toi).
+- Une requête par carte, au plafond commun de requêtes par minute : environ 40 h pour 23 000 cartes. Relancé après un arrêt, il reprend la suite, puisque les cartes discardées ne sont plus dans la collection.
+- 3 erreurs de suite l'arrêtent. Le CSV `exports/jeter_*.csv` garde la réponse du site pour chaque carte.
+
+Sur le serveur, avec la session et le plafond des autres scripts, sans dépendre de la connexion SSH :
+
+```bash
+sudo systemd-run --unit wm-jeter -p DynamicUser=yes -p User=wikimasters -p StateDirectory=wikimasters \
+    -p EnvironmentFile=/etc/wikimasters.env \
+    /opt/wikimasters/.venv/bin/python -u /opt/wikimasters/wikimasters_jeter.py --auto-refresh
+journalctl -u wm-jeter -f                                 # suivre ; ajouter --apply --limit 1, puis --apply --yes
+```
+
 ### Un seul tag par carte
 
 Toutes les cartes ont **au plus un tag**, sauf `GUERRE` (partie Bataille) et `Animée` qui peuvent se superposer à n'importe quel autre. Les autres scripts ne les touchent jamais, et ils ne comptent pas : une carte `Animée` reçoit son thème, son palier ou son `Tri` comme les autres. Ordre de priorité : ton tag posé à la main (thème ou autre), puis le thème automatique (SR, UR et L), puis `Tri · …` et `Prix …`.
@@ -281,6 +305,7 @@ Chaque passage écrit un CSV dans `exports/` (séparateur `;`, s'ouvre dans Exce
 | `wikimasters_animated.py` | tag `Animée` des cartes dont l'image est un GIF animé |
 | `wikimasters_themes.py` | tags de thème (Personnalités, Lieux, Médias…) d'après la description des cartes ; ils gagnent sur Tri et Prix |
 | `wikimasters_valeur.py` | relevé et affichage du prix des cartes à thème (aucun tag modifié) |
+| `wikimasters_jeter.py` | discard sur le site des cartes `Tri · discard` (C par défaut), sans retour |
 | `wikimasters_clean.py` | applique « un seul tag par carte » aux cartes déjà taguées (retire palier et Tri en trop) |
 | `themes.json` | règles de classement par thème, modifiables |
 | `wikimasters_watch.py` | tags des cartes obtenues depuis le dernier passage, avec notifications |

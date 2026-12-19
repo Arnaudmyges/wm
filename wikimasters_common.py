@@ -653,6 +653,39 @@ class WikiMasters:
     def sales_summary(self, card_id):
         return parse_sales(self._get_site(f"/api/marketplace/cards/{card_id}/sales", {"scope": "summary"}))
 
+    def discard_card(self, user_card_id):
+        """Discard d'une carte de la collection, comme le bouton du site : POST sans corps.
+        Sans retour possible. Renvoie (True, réponse du site) ou (False, motif) ; lève NotFound si la carte
+        n'est plus dans la collection, ServerError sur erreur serveur ou réseau (pas de nouvel essai)."""
+        rate_limit(self.delay)
+        url = f"{SITE}/api/user-cards/{user_card_id}/discard"
+        try:
+            resp = self.site.post(url, headers={"Origin": SITE, "Referer": f"{SITE}/collection"}, timeout=20)
+        except (requests.Timeout, requests.ConnectionError) as e:
+            raise ServerError(f"{type(e).__name__} sur POST {url}") from e
+        r = self._check(resp)
+        if r.status_code == 404:
+            raise NotFound(f"404 sur POST {url}")
+        if r.status_code >= 500:
+            raise ServerError(f"{r.status_code} sur POST {url}")
+        if r.status_code in (200, 201, 204):
+            return True, r.text[:300]
+        return False, f"{r.status_code} {r.text[:200]}"
+
+    def tag_rows(self, tag_ids):
+        """[(user_card_id, tag_id)] de toutes les cartes qui portent l'un de ces tags."""
+        rows, offset = [], 0
+        while tag_ids:
+            page = self._supa_call("GET", "user_card_tags", "lisant les tags des cartes", params={
+                "select": "user_card_id,tag_id", "tag_id": f"in.({','.join(tag_ids)})",
+                "order": "user_card_id.asc,tag_id.asc", "limit": 1000, "offset": offset,
+            })
+            rows += [(r["user_card_id"], r["tag_id"]) for r in page]
+            if len(page) < 1000:
+                break
+            offset += 1000
+        return rows
+
     def _supa_call(self, method, table, what, **kw):
         """Requête REST Supabase. Une lecture est réessayée après une erreur serveur passagère ;
         si la panne dure, le script s'arrête proprement."""
