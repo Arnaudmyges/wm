@@ -15,7 +15,8 @@ une L tirée part tout de suite sur ntfy / Discord, et le récap de la nuit au p
 
 Vérification anti-bot demandée par le site (un test de temps en temps, qui arrive aussi à la main et passe en
 attendant ; vu après 8 paquets le 2026-12-20) : pause d'1 min (--pause-verif), puis un seul nouvel essai ;
-la pause double à chaque refus (2 h au plus). Notification si c'est encore bloqué après près de 2 h.
+la pause double à chaque refus (2 h au plus) et le service repart seul dès que le site relâche, sans que tu aies
+rien à faire (notification pour info si c'est encore bloqué après près de 2 h).
 Arrêt, avec notification, au moindre avertissement sur le compte (cheat_strikes, sanction, blocage), sur un
 autre refus d'ouverture, une session refusée ou un blocage du site.
 
@@ -32,8 +33,8 @@ import time
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from wikimasters_common import (DATA_DIR, HumanNeeded, PackRefused, ServerError, account_alert, card_name, connect,
-                                notify, run_service)
+from wikimasters_common import (DATA_DIR, AntiBotPause, HumanNeeded, PackRefused, ServerError, account_alert,
+                                card_name, connect, is_verification, notify, run_service)
 from wikimasters_recap import LOG_FILE, RARITY_ORDER, load_log, recap_text
 
 PARIS = ZoneInfo("Europe/Paris")
@@ -107,12 +108,7 @@ def log_cards(cards, opened_at):
             }, ensure_ascii=False) + "\n")
 
 
-def verification_pause(state, base):
-    """Minutes de pause après la dernière demande de vérification : base, puis doublée à chaque refus (2 h au plus)."""
-    return min(base * 2 ** state.get("verification_retries", 0), 120)
-
-
-def open_packs(wm, count, alerts, state, notify_on, args_pause):
+def open_packs(wm, count, alerts, pause, notify_on):
     """Ouvre count paquets ; renvoie le nombre ouvert. Les cartes rares vont dans alerts.
     Si le site demande une vérification anti-bot (un test de temps en temps, qui passe en attendant), pause."""
     opened = 0
@@ -126,29 +122,21 @@ def open_packs(wm, count, alerts, state, notify_on, args_pause):
             # le stock annonçait des paquets : refus inattendu (vérification humaine ?) -> on n'insiste pas
             raise HumanNeeded(f"Ouverture refusée par le site après {opened} paquet(s) : {e}")
         except HumanNeeded as e:
-            if "human_verification_required" not in e.message:
+            if not is_verification(e):
                 raise
-            retries = state.get("verification_retries", -1) + 1 if "verification_asked_at" in state else 0
-            state["verification_asked_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
-            state["verification_retries"] = retries
-            save_state(state)
-            pause = verification_pause(state, args_pause)
-            print(f"  vérification anti-bot demandée après {opened} paquet(s) : pause de {pause:.0f} min")
-            if notify_on and pause >= 120 > args_pause * 2 ** (retries - 1):  # pause au plafond : ~2 h de blocage
-                notify("WikiMasters : ouverture toujours bloquée",
-                       "Le site demande encore la vérification anti-bot après près de 2 h de pause. "
-                       "Le service continue d'essayer toutes les 2 h ; regarde la page Paquets.",
-                       priority=3, tags=["robot"])
+            minutes, capped = pause.refused()
+            print(f"  vérification anti-bot demandée après {opened} paquet(s) : pause de {minutes:.0f} min")
+            if notify_on and capped:  # pour info : rien à faire, le service continue seul
+                notify("WikiMasters : ouverture bloquée depuis ~2 h",
+                       "Le site demande toujours sa vérification anti-bot. Le service réessaie seul toutes les 2 h.",
+                       priority=2, tags=["robot"])
             break
         except ServerError as e:
             print(f"  erreur serveur ({e}) : passage interrompu, nouvel essai au prochain")
             break
         opened += 1
-        if "verification_asked_at" in state:  # le site accepte de nouveau
+        if pause.accepted():
             print("  ouverture acceptée de nouveau : fin de la pause anti-bot")
-            state.pop("verification_asked_at")
-            state.pop("verification_retries", None)
-            save_state(state)
         log_cards(cards, opened_at)
         rarities = sorted((c.get("rarity") or "?" for c in cards),
                           key=lambda r: RARITY_ORDER.index(r) if r in RARITY_ORDER else 99)
@@ -166,13 +154,11 @@ def one_pass(wm, args, state):
     alert = account_alert(profile)
     if alert:
         raise HumanNeeded(f"Avertissement sur le compte : {alert}. Ouverture automatique arrêtée.")
-    asked = state.get("verification_asked_at")
-    if asked:
-        # pause après une demande de vérification : un seul nouvel essai à la fin, jamais de rafale
-        until = datetime.fromisoformat(asked) + timedelta(minutes=verification_pause(state, args.pause_verif))
-        if now < until:
-            print(f"[{now.astimezone(PARIS):%H:%M}] pause anti-bot jusqu'à {until.astimezone(PARIS):%H:%M}")
-            return until + timedelta(seconds=random.uniform(10, 60))
+    pause = AntiBotPause(state, save_state, args.pause_verif)
+    until = pause.waiting(now)
+    if until:  # un seul nouvel essai à la fin de la pause, jamais de rafale
+        print(f"[{now.astimezone(PARIS):%H:%M}] pause anti-bot jusqu'à {until.astimezone(PARIS):%H:%M}")
+        return until + timedelta(seconds=random.uniform(10, 60))
     pro = bool(profile.get("is_pro"))
     top, remaining = MAX_PACKS[pro], int(profile.get("packs_remaining") or 0)
     night = is_night(now, args.nuit)
@@ -183,7 +169,7 @@ def one_pass(wm, args, state):
 
     opened, alerts = 0, []
     if todo and args.apply:
-        opened = open_packs(wm, todo, alerts, state, args.notify, args.pause_verif)
+        opened = open_packs(wm, todo, alerts, pause, args.notify)
     if alerts and args.notify:
         lines = [f"{c.get('rarity')}  {card_name(c)}" + ("  (shiny)" if c.get("is_shiny") else "") for c in alerts]
         best = alerts[0].get("rarity")
@@ -201,9 +187,8 @@ def one_pass(wm, args, state):
         save_state(state)
 
     wake = next_wake(datetime.now(timezone.utc), profile, remaining - opened if args.apply else remaining, args.nuit)
-    if "verification_asked_at" in state:  # refusé pendant ce passage : retour à la fin de la pause
-        wake = (datetime.fromisoformat(state["verification_asked_at"])
-                + timedelta(minutes=verification_pause(state, args.pause_verif), seconds=random.uniform(10, 60)))
+    if pause.until():  # refusé pendant ce passage : retour à la fin de la pause
+        wake = pause.until() + timedelta(seconds=random.uniform(10, 60))
     print(f"  {opened} ouvert(s) ; prochain passage à {wake.astimezone(PARIS):%H:%M} (Paris)")
     return wake
 

@@ -11,7 +11,7 @@ import re
 import sys
 import time
 import urllib.parse
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import requests
@@ -536,8 +536,7 @@ class WikiMasters:
         if r.status_code == 403 and "human_verification_required" in r.text:
             # vu le 2026-12-20 sur /api/packs/open après 8 paquets : le site veut un humain, on s'arrête
             raise HumanNeeded(f"403 sur {r.request.method} {r.url} : le site demande une vérification anti-bot\n"
-                              f"Réponse : {r.text[:200]!r}\n"
-                              f"Fais la vérification toi-même sur le site. Ne relance pas le script pour la contourner.")
+                              f"Réponse : {r.text[:200]!r}")
         if r.status_code in (401, 403):
             # URL et corps de réponse seulement : aucun en-tête (cookie, apikey, token) n'est affiché
             raise HumanNeeded(f"{r.status_code} sur {r.request.method} {r.url}\n"
@@ -1056,6 +1055,54 @@ def account_alert(profile):
     if profile.get("last_sanction_at") or profile.get("last_sanction_type"):
         reasons.append(f"sanction {profile.get('last_sanction_type')} le {profile.get('last_sanction_at')}")
     return " ; ".join(reasons) or None
+
+
+PAUSE_MAX_MINUTES = 120  # plafond de la pause anti-bot : un essai toutes les 2 h au plus
+
+
+def is_verification(exc):
+    """L'erreur est-elle la vérification anti-bot du site (403 human_verification_required) ?"""
+    return isinstance(exc, HumanNeeded) and "human_verification_required" in exc.message
+
+
+class AntiBotPause:
+    """Pause d'un service quand le site demande sa vérification anti-bot : base minutes, doublées à chaque refus
+    (PAUSE_MAX_MINUTES au plus), un seul nouvel essai à la fin. Le service ne fait jamais la vérification :
+    il attend que le site relâche. Gardée dans le dict d'état du service, sauvé par save()."""
+
+    def __init__(self, state, save, base):
+        self.state, self.save, self.base = state, save, base
+
+    def minutes(self):
+        return min(self.base * 2 ** self.state.get("verification_retries", 0), PAUSE_MAX_MINUTES)
+
+    def until(self):
+        """Fin de la pause en cours, ou None."""
+        asked = self.state.get("verification_asked_at")
+        return datetime.fromisoformat(asked) + timedelta(minutes=self.minutes()) if asked else None
+
+    def waiting(self, now):
+        """Fin de la pause si elle n'est pas finie, sinon None."""
+        until = self.until()
+        return until if until and now < until else None
+
+    def refused(self):
+        """Note un refus ; renvoie (minutes de pause, vrai si la pause vient d'atteindre son plafond)."""
+        retries = self.state.get("verification_retries", -1) + 1 if "verification_asked_at" in self.state else 0
+        self.state["verification_asked_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        self.state["verification_retries"] = retries
+        self.save(self.state)
+        minutes = self.minutes()
+        return minutes, minutes >= PAUSE_MAX_MINUTES > self.base * 2 ** (retries - 1)
+
+    def accepted(self):
+        """Le site accepte de nouveau : fin de la pause. Vrai s'il y en avait une."""
+        if "verification_asked_at" not in self.state:
+            return False
+        self.state.pop("verification_asked_at")
+        self.state.pop("verification_retries", None)
+        self.save(self.state)
+        return True
 
 
 def run_service(name, loop, alert=True):

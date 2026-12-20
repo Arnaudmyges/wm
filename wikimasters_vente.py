@@ -14,6 +14,8 @@ Les "Tri · jamais vendu" (SR, UR, L) passent en dernier recours, quand plus auc
 et seulement avec un prix de départ par rareté (--prix-jamais-vendu SR=150,UR=300,L=600).
 
 Jamais mises en vente : favoris, shiny, GUERRE, échanges en cours (les Animée, si).
+Vérification anti-bot demandée par le site (vue le 2026-12-20) : pause d'1 min doublée à chaque refus (2 h au
+plus), les enchères en cours restent suivies, et la vente repart seule dès que le site relâche.
 Arrêt, avec notification, au moindre avertissement sur le compte, sur une session refusée ou un blocage
 du site. Suivi des ventes dans vente_state.json, résultats dans vente_log.jsonl.
 
@@ -30,8 +32,9 @@ import time
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from wikimasters_common import (DATA_DIR, DEFAULT_TIERS, PriceCache, TAG_GUERRE, TAG_NO_SALES, HumanNeeded, SaleRefused,
-                                ServerError, account_alert, connect, run_service, tier_tag_name)
+from wikimasters_common import (DATA_DIR, DEFAULT_TIERS, AntiBotPause, PriceCache, TAG_GUERRE, TAG_NO_SALES,
+                                HumanNeeded, SaleRefused, ServerError, account_alert, connect, is_verification,
+                                run_service, tier_tag_name)
 
 STATE_FILE = DATA_DIR / "vente_state.json"
 LOG_FILE = DATA_DIR / "vente_log.jsonl"
@@ -177,7 +180,15 @@ def one_pass(wm, args, state, cache):
     alert = account_alert(wm.profile())
     if alert:
         raise HumanNeeded(f"Avertissement sur le compte : {alert}. Vente automatique arrêtée.")
-    market = wm.my_auctions()
+    pause = AntiBotPause(state, save_state, args.pause_verif)
+    try:
+        market = wm.my_auctions()
+    except HumanNeeded as e:
+        if not is_verification(e):
+            raise
+        minutes, _ = pause.refused()
+        print(f"[{now.astimezone(PARIS):%H:%M}] vérification anti-bot demandée sur le marché : pause de {minutes:.0f} min")
+        return pause.until() + timedelta(seconds=random.uniform(10, 60))
     for line in reconcile(state, market, now):
         print(line)
     save_state(state)
@@ -186,6 +197,10 @@ def one_pass(wm, args, state, cache):
         cache["cards"], cache["at"] = load_candidates(wm, args), now
     busy = {a.get("card_id") for a in market["selling"]} | {i["ucid"] for i in state["auctions"].values()}
     free = market["max"] - len(market["selling"]) - args.garder_places
+    paused = pause.waiting(now)
+    if paused:  # les enchères en cours sont suivies, mais rien n'est mis en vente avant la fin de la pause
+        print(f"  pause anti-bot jusqu'à {paused.astimezone(PARIS):%H:%M} : aucune mise en vente d'ici là")
+        free = 0
     todo = queue(cache["cards"], state, busy, args.prix_jamais_vendu)
     print(f"[{now.astimezone(PARIS):%H:%M}] ventes en cours {len(market['selling'])}/{market['max']}, "
           f"{max(free, 0)} place(s) libre(s), {len(todo)} carte(s) en attente")
@@ -205,6 +220,12 @@ def one_pass(wm, args, state, cache):
             continue
         try:
             auction_id = wm.create_auction(c["id"], price, args.duree)
+        except HumanNeeded as e:
+            if not is_verification(e):
+                raise
+            minutes, _ = pause.refused()
+            print(f"  vérification anti-bot demandée : pause de {minutes:.0f} min, rien n'est mis en vente d'ici là")
+            break
         except SaleRefused as e:
             print(f"  refusée : {label} -> {e}")
             state["cards"].setdefault(c["id"], {"unsold": 0, "sold": 0})["unsold"] += 1
@@ -217,6 +238,8 @@ def one_pass(wm, args, state, cache):
             print(f"  erreur serveur sur {c['title']} ({e}) : passage interrompu")
             break
         refused = 0
+        if pause.accepted():
+            print("  mise en vente acceptée de nouveau : fin de la pause anti-bot")
         c["count"] -= 1
         state["auctions"][auction_id] = {
             "ucid": c["id"], "title": c["title"], "rarity": c["rarity"], "price": price,
@@ -225,7 +248,7 @@ def one_pass(wm, args, state, cache):
         }
         save_state(state)
         print(f"  en vente : {label}")
-    if args.apply and not todo and free > 0:
+    if args.apply and not todo and free > 0 and not pause.until():
         print("  rien à vendre pour l'instant (tout a été essayé deux fois, ou aucune carte à palier)")
 
     # prochain passage : juste après la fin de la plus proche enchère, au plus tard dans 30 min
@@ -234,7 +257,9 @@ def one_pass(wm, args, state, cache):
     wake = now + timedelta(minutes=30)
     if ends:
         wake = min(wake, min(ends) + timedelta(seconds=random.uniform(60, 150)))
-    wake = max(wake, now + timedelta(minutes=2))
+    if pause.until():
+        wake = min(wake, pause.until() + timedelta(seconds=random.uniform(10, 60)))
+    wake = max(wake, now + timedelta(minutes=1))
     print(f"  prochain passage à {wake.astimezone(PARIS):%H:%M} (Paris)")
     return wake
 
@@ -252,6 +277,9 @@ def main():
     ap.add_argument("--garder-places", type=int, default=0, help="places de vente laissées libres pour toi")
     ap.add_argument("--relecture", type=float, default=3, help="relit la collection toutes les N heures (défaut 3)")
     ap.add_argument("--notify", action="store_true", help="prévient sur ntfy / Discord si le service s'arrête")
+    ap.add_argument("--pause-verif", type=float, default=1,
+                    help="pause en minutes après une demande de vérification anti-bot, doublée à chaque refus "
+                         "(défaut 1, 2 h au plus)")
     ap.add_argument("--delay", type=float, default=2.0, help="pause minimale entre requêtes, en secondes")
     ap.add_argument("--auto-refresh", action="store_true", help="renouvelle le token avant expiration")
     args = ap.parse_args()

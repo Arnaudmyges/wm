@@ -223,7 +223,7 @@ journalctl -u wm-jeter -f                                 # suivre ; ajouter --a
 
 ### Ouverture automatique des paquets
 
-> **Vérification anti-bot.** Le site la demande de temps en temps, même à la main (la première fois ici le 20/12/2026, après 8 paquets : `403 human_verification_required`), et elle passe en attendant. Le service fait alors une pause d'1 min (`--pause-verif`), puis un seul nouvel essai. La pause double à chaque refus : 1, 2, 4, 8 min… jusqu'à 2 h au plus, avec une notification si c'est encore bloqué après près de 2 h. Il s'arrête net si `cheat_strikes` passe au-dessus de 0.
+> **Vérification anti-bot.** Le site la demande de temps en temps, pour tout le compte : ouverture de paquets et mise en vente (vue pour la première fois le 20/12/2026, `403 human_verification_required`). Les deux services font alors une pause d'1 min (`--pause-verif`), puis un seul nouvel essai. La pause double à chaque refus : 1, 2, 4, 8 min… jusqu'à 2 h au plus. Ils repartent seuls dès que le site accepte de nouveau, sans que tu aies rien à faire. Ils ne passent jamais la vérification eux-mêmes et ne cherchent pas à la contourner. Arrêt net si `cheat_strikes` passe au-dessus de 0.
 
 `wikimasters_paquets.py` ouvre les paquets normaux comme le bouton du site :
 
@@ -260,7 +260,7 @@ python wikimasters_vente.py --apply --once                    # remplit les plac
 python wikimasters_vente.py --apply --auto-refresh --notify   # service : boucle sans fin
 ```
 
-Le service se réveille juste après la fin de l'enchère la plus proche (30 min au plus), note l'issue de chaque vente (`vente_state.json`, `vente_log.jsonl`) et relit la collection toutes les 3 h (`--relecture`).
+Pendant une pause anti-bot (voir plus haut), les enchères en cours restent suivies, mais rien n'est mis en vente. Le service se réveille juste après la fin de l'enchère la plus proche (30 min au plus), note l'issue de chaque vente (`vente_state.json`, `vente_log.jsonl`) et relit la collection toutes les 3 h (`--relecture`).
 
 **Protections communes aux deux services** : arrêt, avec notification, au moindre avertissement sur le compte (le profil du site porte `cheat_strikes`, un blocage d'activité et la dernière sanction : tout à zéro au 20/12/2026), sur un refus d'ouverture inattendu (vérification humaine ?), une session refusée ou un `403 automation_limit`. Ces arrêts sortent avec le code 4, que systemd ne relance pas. Une erreur passagère (serveur, `429`) est relancée 15 min plus tard.
 
