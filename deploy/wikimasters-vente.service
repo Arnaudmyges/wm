@@ -1,0 +1,39 @@
+[Unit]
+Description=WikiMasters : mise en vente automatique des cartes à palier de prix
+After=network-online.target
+Wants=network-online.target
+# erreur passagère : relancé 15 min plus tard, 4 fois au plus en 6 h
+StartLimitIntervalSec=6h
+StartLimitBurst=4
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/wikimasters.env
+ExecStart=/opt/wikimasters/.venv/bin/python -u /opt/wikimasters/wikimasters_vente.py --apply --auto-refresh --notify
+Restart=on-failure
+RestartSec=15min
+# code 4 : avertissement sur le compte, session refusée, blocage du site : jamais relancé seul
+RestartPreventExitStatus=4
+# même utilisateur dynamique que les autres services : session, cache et plafond de requêtes partagés
+DynamicUser=yes
+User=wikimasters
+StateDirectory=wikimasters
+StateDirectoryMode=0700
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

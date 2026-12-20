@@ -1,0 +1,5 @@
+#!/bin/sh
+# Récap des cartes tirées par l'ouverture automatique, sans aucune requête vers le site.
+# Installé dans /usr/local/bin : ssh -t vps wm-recap [--depuis 12h] [--top 40]
+exec sudo env WM_DATA_DIR=/var/lib/wikimasters /opt/wikimasters/.venv/bin/python \
+    /opt/wikimasters/wikimasters_recap.py "$@"

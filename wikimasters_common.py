@@ -11,7 +11,7 @@ import re
 import sys
 import time
 import urllib.parse
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import requests
@@ -135,6 +135,54 @@ def rate_limit(min_interval=0.0):
     wait = slot - time.time()
     if wait > 0:
         time.sleep(wait)
+
+
+def rate_pause(seconds):
+    """Repousse le prochain créneau commun d'au moins `seconds` : après un 429, tous les scripts attendent."""
+    with file_lock(DATA_DIR / f"{RATE_FILE}.lock"):
+        path = DATA_DIR / RATE_FILE
+        try:
+            last = float(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            last = 0.0
+        now = time.time()
+        if last > now + 3600:  # date future absurde : ignorée
+            last = 0.0
+        path.write_text(f"{max(last, now + seconds):.3f}", encoding="utf-8")
+
+
+RETRY_429_TRIES = 6  # essais en tout ; attentes 10, 20, 40, 80, 160 s (ou plus si le site le demande)
+RETRY_429_MAX = 300  # attente maximale entre deux essais, en secondes
+
+
+def retry_after(r, attempt):
+    """Secondes à attendre après un 429 : le Retry-After du site s'il est plus long que notre attente."""
+    ours = 10 * 2 ** attempt
+    try:
+        theirs = float(r.headers.get("Retry-After", 0))
+    except ValueError:  # date HTTP : on garde notre attente
+        theirs = 0
+    return min(max(ours, theirs), RETRY_429_MAX)
+
+
+class PoliteSession(requests.Session):
+    """Session qui, sur un 429, attend puis renvoie la même requête au lieu d'arrêter le script.
+
+    Un 429 veut dire que le site n'a pas traité la requête : la renvoyer est sans risque, même pour un POST.
+    Le créneau commun est repoussé pour que les autres scripts ralentissent aussi. Après le dernier essai,
+    le 429 est rendu à l'appelant (_check arrête alors le script)."""
+
+    def request(self, method, url, *args, **kwargs):
+        for attempt in range(RETRY_429_TRIES):
+            r = super().request(method, url, *args, **kwargs)
+            if r.status_code != 429 or attempt == RETRY_429_TRIES - 1:
+                return r
+            wait = retry_after(r, attempt)
+            print(f"429 sur {method} {str(url).split('?')[0]} : nouvel essai dans {wait:.0f} s "
+                  f"({attempt + 1}/{RETRY_429_TRIES - 1})", flush=True)
+            rate_pause(wait)
+            rate_limit()
+        return r
 
 
 def write_csv(rows, prefix):
@@ -473,6 +521,30 @@ class ServerError(Exception):
     """Erreur 5xx, 404 ou réseau : la carte est notée en erreur, sans nouvel essai."""
 
 
+EXIT_HUMAN = 4  # code de sortie d'un arrêt qui attend une action humaine : un service ne le relance pas
+
+
+class HumanNeeded(SystemExit):
+    """Arrêt sur session refusée ou blocage du site : affiche le motif et sort avec le code 4."""
+
+    def __init__(self, message):
+        print(message, file=sys.stderr)
+        super().__init__(EXIT_HUMAN)
+        self.message = message
+
+
+class PackRefused(Exception):
+    """Le site refuse d'ouvrir un paquet (plus de paquet, vérification humaine...)."""
+
+
+class NoPacksLeft(PackRefused):
+    """Plus aucun paquet en stock : ouverts ailleurs entre-temps (sur le site), rien d'anormal."""
+
+
+class SaleRefused(Exception):
+    """Le site refuse une mise en vente (limite atteinte, carte indisponible...)."""
+
+
 class NotFound(ServerError):
     """404 : la ressource n'existe pas (ex. carte absente du marché), inutile de réessayer."""
 
@@ -483,13 +555,13 @@ class WikiMasters:
         self.collection_error = None
         self.supabase_url = auth.supabase_url
         self._tags = None
-        self.site = requests.Session()
+        self.site = PoliteSession()
         self.site.headers.update({
             "Cookie": auth.cookie,
             "Accept": "application/json",
             "User-Agent": USER_AGENT,
         })
-        self.supa = requests.Session()
+        self.supa = PoliteSession()
         self.supa.headers.update({
             "apikey": auth.apikey,
             "Authorization": f"Bearer {auth.token}",
@@ -510,17 +582,24 @@ class WikiMasters:
     def _check(self, r: requests.Response) -> requests.Response:
         if r.status_code == 403 and "automation_limit" in r.text:
             # blocage anti-automatisation du site, pas un problème de cookie : surtout ne pas insister
-            sys.exit(f"403 automation_limit sur {r.request.method} {r.url}\n"
-                     f"Le site a bloqué les requêtes automatisées : {r.text[:200]!r}\n"
-                     f"Arrêt. Ne relance pas tout de suite.")
+            raise HumanNeeded(f"403 automation_limit sur {r.request.method} {r.url}\n"
+                              f"Le site a bloqué les requêtes automatisées : {r.text[:200]!r}\n"
+                              f"Arrêt. Ne relance pas tout de suite.")
+        if r.status_code == 403 and "human_verification_required" in r.text:
+            # vu le 2026-12-20 sur /api/packs/open après 8 paquets : le site veut un humain, on s'arrête
+            raise HumanNeeded(f"403 sur {r.request.method} {r.url} : le site demande une vérification anti-bot\n"
+                              f"Réponse : {r.text[:200]!r}")
+        if r.status_code == 403 and '"packs_remaining":0' in r.text.replace(" ", ""):
+            return r  # plus de paquet en stock (ouverts entre-temps sur le site) : à l'appelant de juger
         if r.status_code in (401, 403):
             # URL et corps de réponse seulement : aucun en-tête (cookie, apikey, token) n'est affiché
-            sys.exit(f"{r.status_code} sur {r.request.method} {r.url}\n"
-                     f"Réponse : {r.text[:200]!r}\n"
-                     f"Vérifie le cookie, SUPABASE_APIKEY et SUPABASE_URL dans .env.")
+            raise HumanNeeded(f"{r.status_code} sur {r.request.method} {r.url}\n"
+                              f"Réponse : {r.text[:200]!r}\n"
+                              f"Vérifie le cookie, SUPABASE_APIKEY et SUPABASE_URL dans .env.")
         if r.status_code == 429:
             retry = r.headers.get("Retry-After", "non précisé")
-            sys.exit(f"429 sur {r.url} : trop de requêtes (Retry-After : {retry}). Arrêt.")
+            sys.exit(f"429 sur {r.url} : trop de requêtes, encore après {RETRY_429_TRIES} essais "
+                     f"(Retry-After : {retry}). Arrêt.")
         return r
 
     def _get_site(self, path, params=None):
@@ -652,6 +731,105 @@ class WikiMasters:
 
     def sales_summary(self, card_id):
         return parse_sales(self._get_site(f"/api/marketplace/cards/{card_id}/sales", {"scope": "summary"}))
+
+    def discard_card(self, user_card_id):
+        """Discard d'une carte de la collection, comme le bouton du site : POST sans corps.
+        Sans retour possible. Renvoie (True, réponse du site) ou (False, motif) ; lève NotFound si la carte
+        n'est plus dans la collection, ServerError sur erreur serveur ou réseau (pas de nouvel essai)."""
+        rate_limit(self.delay)
+        url = f"{SITE}/api/user-cards/{user_card_id}/discard"
+        try:
+            resp = self.site.post(url, headers={"Origin": SITE, "Referer": f"{SITE}/collection"}, timeout=20)
+        except (requests.Timeout, requests.ConnectionError) as e:
+            raise ServerError(f"{type(e).__name__} sur POST {url}") from e
+        r = self._check(resp)
+        if r.status_code == 404:
+            raise NotFound(f"404 sur POST {url}")
+        if r.status_code >= 500:
+            raise ServerError(f"{r.status_code} sur POST {url}")
+        if r.status_code in (200, 201, 204):
+            return True, r.text[:300]
+        return False, f"{r.status_code} {r.text[:200]}"
+
+    def _post_site(self, path, referer, **kw):
+        """POST vers le site ; erreur serveur ou réseau : ServerError (pas de nouvel essai, l'action n'est
+        peut-être pas idempotente). Renvoie la réponse, à juger par l'appelant."""
+        rate_limit(self.delay)
+        url = f"{SITE}{path}"
+        try:
+            resp = self.site.post(url, headers={"Origin": SITE, "Referer": f"{SITE}{referer}"}, timeout=30, **kw)
+        except (requests.Timeout, requests.ConnectionError) as e:
+            raise ServerError(f"{type(e).__name__} sur POST {url}") from e
+        r = self._check(resp)
+        if r.status_code >= 500:
+            raise ServerError(f"{r.status_code} sur POST {url}")
+        return r
+
+    def profile(self):
+        """Profil du compte, recalculé comme au chargement de la page Paquets (RPC sync_profile_packs) :
+        packs_remaining, packs_last_regen_at, is_pro, et les champs de sanction (cheat_strikes,
+        activity_blocked_until, last_sanction_type). La fonction crédite les paquets regagnés depuis le
+        dernier passage, rien d'autre."""
+        return self._supa_call("POST", "rpc/sync_profile_packs", "lisant le profil",
+                               json={"user_id": self.auth.user_id})
+
+    def open_pack(self):
+        """Ouvre un paquet normal, comme le bouton du site : POST sans corps. Renvoie la liste des cartes
+        (champs du catalogue plus user_card_id) ; un refus du site lève PackRefused avec sa réponse."""
+        r = self._post_site("/api/packs/open", "/pulls")
+        if r.status_code == 403 and '"packs_remaining":0' in r.text.replace(" ", ""):
+            raise NoPacksLeft(r.text[:300])
+        if r.status_code != 200:
+            raise PackRefused(f"{r.status_code} {r.text[:300]}")
+        cards = r.json().get("cards")
+        if not isinstance(cards, list):
+            raise ServerError(f"réponse d'ouverture au format inconnu : {r.text[:200]}")
+        return cards
+
+    def my_auctions(self):
+        """Mes ventes : {"selling": en cours, "history": 50 dernières terminées, "max": ventes simultanées
+        permises (10 en premium, 5 sinon)}. Statuts vus : active, settled_sold, settled_unsold, cancelled."""
+        data = self._get_site("/api/marketplace", {"page": 1, "limit": 1, "mine": 1})
+        if not isinstance(data.get("selling"), list) or not data.get("maxConcurrentAuctions"):
+            raise ServerError(f"réponse du marché au format inconnu ({sorted(data)})")
+        return {"selling": data["selling"], "history": data.get("history") or [],
+                "max": int(data["maxConcurrentAuctions"])}
+
+    def create_auction(self, user_card_id, base_amount, minutes):
+        """Met un exemplaire en vente aux enchères. Renvoie l'id de l'enchère ; un refus lève SaleRefused.
+        card_id est bien l'id de l'exemplaire (user_card_id), malgré son nom."""
+        r = self._post_site("/api/marketplace", "/collection", json={
+            "card_id": user_card_id, "base_amount": int(base_amount), "duration_minutes": int(minutes)})
+        if r.status_code not in (200, 201):
+            raise SaleRefused(f"{r.status_code} {r.text[:300]}")
+        auction_id = r.json().get("auction_id")
+        if not auction_id:
+            raise ServerError(f"vente sans auction_id dans la réponse : {r.text[:200]}")
+        return auction_id
+
+    def user_cards_by_ids(self, ids):
+        """Exemplaires possédés parmi ces ids (count > 0), par paquets de 100 ids."""
+        ids, rows = sorted(ids), []
+        for i in range(0, len(ids), 100):
+            rows += self._supa_call("GET", "user_cards", "lisant des cartes", params={
+                "select": "id,card_id,count,starred,is_shiny,snapshot_rarity,snapshot_title",
+                "id": f"in.({','.join(ids[i:i + 100])})", "count": "gt.0",
+            })
+        return rows
+
+    def tag_rows(self, tag_ids):
+        """[(user_card_id, tag_id)] de toutes les cartes qui portent l'un de ces tags."""
+        rows, offset = [], 0
+        while tag_ids:
+            page = self._supa_call("GET", "user_card_tags", "lisant les tags des cartes", params={
+                "select": "user_card_id,tag_id", "tag_id": f"in.({','.join(tag_ids)})",
+                "order": "user_card_id.asc,tag_id.asc", "limit": 1000, "offset": offset,
+            })
+            rows += [(r["user_card_id"], r["tag_id"]) for r in page]
+            if len(page) < 1000:
+                break
+            offset += 1000
+        return rows
 
     def _supa_call(self, method, table, what, **kw):
         """Requête REST Supabase. Une lecture est réessayée après une erreur serveur passagère ;
@@ -804,9 +982,10 @@ def fit_lines(text, limit, size=len):
     return text[:max(0, limit - 1)] + "…"  # une seule ligne trop longue (ne passe que par Discord, en caractères)
 
 
-def notify(title, body, priority=3, tags=()):
+def notify(title, body, priority=3, tags=(), click=None):
     """Envoie un message à ntfy et/ou Discord selon .env ; une erreur d'envoi est affichée, jamais levée.
-    Un résumé trop long est coupé au bout d'une ligne entière : mettre les lignes importantes en tête."""
+    Un résumé trop long est coupé au bout d'une ligne entière : mettre les lignes importantes en tête.
+    click : lien ouvert en touchant la notification ntfy (ajouté en fin de message sur Discord)."""
     server, topic = os.environ.get("NTFY_SERVER"), os.environ.get("NTFY_TOPIC")
     if server and topic:
         headers = {"User-Agent": USER_AGENT}
@@ -817,7 +996,7 @@ def notify(title, body, priority=3, tags=()):
             r = requests.post(server.rstrip("/"), json={
                 "topic": topic, "title": title,
                 "message": fit_lines(body, NTFY_MAX_BYTES, lambda s: len(s.encode("utf-8"))),
-                "priority": priority, "tags": list(tags),
+                "priority": priority, "tags": list(tags), **({"click": click} if click else {}),
             }, headers=headers, timeout=20)
             if r.status_code >= 300:
                 print(f"ntfy : {r.status_code} {r.text[:200]!r}")
@@ -825,7 +1004,7 @@ def notify(title, body, priority=3, tags=()):
             print(f"ntfy injoignable : {type(e).__name__}")
     webhook = os.environ.get("DISCORD_WEBHOOK_URL")
     if webhook:
-        content = fit_lines(f"**{title}**\n{body}", DISCORD_MAX_CHARS)
+        content = fit_lines(f"**{title}**\n{body}" + (f"\n{click}" if click else ""), DISCORD_MAX_CHARS)
         try:
             r = requests.post(webhook, json={"content": content, "allowed_mentions": {"parse": []}},
                               headers={"User-Agent": USER_AGENT}, timeout=20)
@@ -856,10 +1035,18 @@ def parse_sales(data):
         if not rarity or isinstance(price, bool) or not isinstance(price, (int, float)):
             raise ServerError("vente au format inconnu dans la réponse du site")
         prices.setdefault(rarity, []).append(price)
-    summary = {r: {"average": round(sum(p) / len(p)), "sales": len(p)} for r, p in prices.items()}
+    summary = {r: {"average": round(sum(p) / len(p)), "median": median(p), "sales": len(p)}
+               for r, p in prices.items()}
     if len(recent) >= SALES_LIMIT:
         summary["_truncated"] = True
     return summary
+
+
+def median(values):
+    """Médiane arrondie : une vente hors norme ne la déplace pas, contrairement à la moyenne."""
+    v = sorted(values)
+    mid = len(v) // 2
+    return round(v[mid] if len(v) % 2 else (v[mid - 1] + v[mid]) / 2)
 
 
 def sale_status(summary, rarity):
@@ -913,6 +1100,140 @@ def exclusivity(item, wanted_id, managed, free=()):
     if blockers:
         return False, [], blockers
     return wanted_id not in ids, sorted(i for i in ids if i in managed and i != wanted_id), []
+
+
+def account_alert(profile):
+    """Motif d'arrêt si le compte porte un avertissement ou une sanction du site, sinon None.
+    Au 2026-12-20 : cheat_strikes 0, aucune sanction. Un service automatique s'arrête au premier signe."""
+    reasons = []
+    if profile.get("cheat_strikes"):
+        reasons.append(f"cheat_strikes = {profile['cheat_strikes']}")
+    if profile.get("activity_blocked_until"):
+        reasons.append(f"activité bloquée jusqu'au {profile['activity_blocked_until']}")
+    if profile.get("last_sanction_at") or profile.get("last_sanction_type"):
+        reasons.append(f"sanction {profile.get('last_sanction_type')} le {profile.get('last_sanction_at')}")
+    return " ; ".join(reasons) or None
+
+
+PAUSE_MAX_MINUTES = 15  # plafond de la pause anti-bot : reprise au plus 15 min après un passage sur le site
+VERIF_FILE = ".wm_verif"  # blocage anti-bot en cours, partagé par les services : une notification par blocage
+VERIF_REMIND = timedelta(hours=3)  # rappel si le blocage dure
+VERIF_LINK = f"{SITE}/pulls"
+
+
+def _verif_state(update):
+    """Lit et modifie, sous verrou, l'état partagé du blocage ({"blocked_at": iso} ou {}). update(d) -> envoyer ?"""
+    with file_lock(DATA_DIR / f"{VERIF_FILE}.lock"):
+        path = DATA_DIR / VERIF_FILE
+        try:
+            d = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            d = {}
+        send = update(d)
+        path.write_text(json.dumps(d), encoding="utf-8")
+    return send
+
+
+def notify_blocked(what):
+    """Prévient (une fois par blocage, tous services confondus, rappel toutes les 3 h) que le site demande sa
+    vérification anti-bot : ouvrir un paquet sur le site la lève, le service reprend seul ensuite."""
+    now = datetime.now(timezone.utc)
+
+    def update(d):
+        last = d.get("notified_at")
+        if last and now - datetime.fromisoformat(last) < VERIF_REMIND:
+            return False
+        d.setdefault("blocked_at", now.isoformat(timespec="seconds"))
+        d["notified_at"] = now.isoformat(timespec="seconds")
+        return True
+
+    if _verif_state(update):
+        notify("WikiMasters : vérification anti-bot demandée",
+               f"{what} en pause. Ouvre un paquet sur le site pour lever le blocage : "
+               f"le service reprend seul dans les {PAUSE_MAX_MINUTES} min.",
+               priority=4, tags=["robot"], click=VERIF_LINK)
+
+
+def notify_resumed(what):
+    """Prévient que le site accepte de nouveau, si un blocage avait été notifié (une seule fois)."""
+    def update(d):
+        sent = "notified_at" in d
+        d.clear()
+        return sent
+
+    if _verif_state(update):
+        notify("WikiMasters : reparti", f"{what} : le site accepte de nouveau, le service a repris.",
+               priority=2, tags=["white_check_mark"])
+
+
+def is_verification(exc):
+    """L'erreur est-elle la vérification anti-bot du site (403 human_verification_required) ?"""
+    return isinstance(exc, HumanNeeded) and "human_verification_required" in exc.message
+
+
+class AntiBotPause:
+    """Pause d'un service quand le site demande sa vérification anti-bot : base minutes, doublées à chaque refus
+    (PAUSE_MAX_MINUTES au plus), un seul nouvel essai à la fin. Le service ne fait jamais la vérification :
+    il attend que le site relâche. Gardée dans le dict d'état du service, sauvé par save()."""
+
+    def __init__(self, state, save, base):
+        self.state, self.save, self.base = state, save, base
+
+    def minutes(self):
+        return min(self.base * 2 ** self.state.get("verification_retries", 0), PAUSE_MAX_MINUTES)
+
+    def until(self):
+        """Fin de la pause en cours, ou None."""
+        asked = self.state.get("verification_asked_at")
+        return datetime.fromisoformat(asked) + timedelta(minutes=self.minutes()) if asked else None
+
+    def waiting(self, now):
+        """Fin de la pause si elle n'est pas finie, sinon None."""
+        until = self.until()
+        return until if until and now < until else None
+
+    def refused(self):
+        """Note un refus ; renvoie (minutes de pause, vrai si c'est le premier refus de ce blocage pour ce service)."""
+        retries = self.state.get("verification_retries", -1) + 1 if "verification_asked_at" in self.state else 0
+        self.state["verification_asked_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        self.state["verification_retries"] = retries
+        self.save(self.state)
+        minutes = self.minutes()
+        return minutes, retries == 0
+
+    def accepted(self):
+        """Le site accepte de nouveau : fin de la pause. Vrai s'il y en avait une."""
+        if "verification_asked_at" not in self.state:
+            return False
+        self.state.pop("verification_asked_at")
+        self.state.pop("verification_retries", None)
+        self.save(self.state)
+        return True
+
+
+def run_service(name, loop, alert=True):
+    """Lance la boucle d'un service et, avec alert, prévient sur ntfy / Discord s'il s'arrête, avec le motif.
+    Code 4 (action humaine attendue) : systemd ne relance pas (RestartPreventExitStatus=4)."""
+    try:
+        loop()
+    except KeyboardInterrupt:
+        print("Interrompu.")
+        sys.exit(130)
+    except HumanNeeded as e:
+        if alert:
+            notify(f"WikiMasters : {name} arrêté", f"{e.message}\nRelance à la main une fois le problème réglé.",
+                   priority=4, tags=["warning"])
+        raise
+    except SystemExit as e:
+        if alert and e.code not in (0, None):
+            notify(f"WikiMasters : {name} arrêté", f"{e.code}\nNouvel essai automatique dans 15 min.",
+                   priority=3, tags=["warning"])
+        raise
+    except Exception as e:
+        if alert:
+            notify(f"WikiMasters : {name} arrêté", f"{type(e).__name__} : {e}\nNouvel essai automatique dans 15 min.",
+                   priority=3, tags=["warning"])
+        raise
 
 
 def connect(delay, auto_refresh):

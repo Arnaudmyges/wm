@@ -33,3 +33,11 @@ value_cache.json
 value_cache.tmp
 valeur.json
 valeur.tmp
+
+# ouverture et vente automatiques (wikimasters_paquets.py, wikimasters_vente.py)
+packs_log.jsonl
+paquets_state.json
+paquets_state.tmp
+vente_state.json
+vente_state.tmp
+vente_log.jsonl

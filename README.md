@@ -197,6 +197,73 @@ python wikimasters_valeur.py --show --min 300 --theme Lieux
 - `--show` lit `valeur.json`, écrit par le dernier relevé : la réponse est immédiate.
 - Sur le serveur, `deploy/wm-valeur` (copié dans `/usr/local/bin`) fait la même chose : `ssh -t vps wm-valeur --min 300`.
 
+### Discarder les communes
+
+Le site n'affiche plus `Tri · discard` filtré sur les C (« La recherche a pris trop de temps ») : il y a trop de communes. `wikimasters_jeter.py` fait le même discard que le bouton du site, carte par carte, sans passer par cet affichage. **Le discard est sans retour.**
+
+```bash
+python wikimasters_jeter.py                               # simulation : nombre de cartes, durée, CSV
+python wikimasters_jeter.py --apply --limit 1             # vrai test sur une seule carte
+python wikimasters_jeter.py --apply --yes --auto-refresh  # tout (--yes obligatoire sans --limit)
+```
+
+- Par défaut, les C taguées `Tri · discard` seulement (`--rarities C,PC` pour d'autres raretés).
+- Jamais discardées, seulement listées : favoris, shiny, cartes en cours d'échange, et cartes qui portent un autre tag que `Tri · discard` (`GUERRE`, `Animée`, thème, tag à toi).
+- Une requête par carte, au plafond commun de requêtes par minute : environ 40 h pour 23 000 cartes. Relancé après un arrêt, il reprend la suite, puisque les cartes discardées ne sont plus dans la collection.
+- 3 erreurs de suite l'arrêtent. Le CSV `exports/jeter_*.csv` garde la réponse du site pour chaque carte.
+
+Sur le serveur, avec la session et le plafond des autres scripts, sans dépendre de la connexion SSH :
+
+```bash
+sudo systemd-run --unit wm-jeter -p DynamicUser=yes -p User=wikimasters -p StateDirectory=wikimasters \
+    -p EnvironmentFile=/etc/wikimasters.env \
+    /opt/wikimasters/.venv/bin/python -u /opt/wikimasters/wikimasters_jeter.py --auto-refresh
+journalctl -u wm-jeter -f                                 # suivre ; ajouter --apply --limit 1, puis --apply --yes
+```
+
+### Ouverture automatique des paquets
+
+> **Vérification anti-bot.** Le site la demande de temps en temps, pour tout le compte : ouverture de paquets et mise en vente (vue pour la première fois le 20/12/2026, `403 human_verification_required`). Les deux services font alors une pause d'1 min (`--pause-verif`), puis un seul nouvel essai. La pause double à chaque refus : 1, 2, 4, 8 min, puis 15 min au plus. Le blocage se lève quand tu ouvres un paquet sur le site, sans test visible le plus souvent ; les services repartent alors seuls dans les 15 min. Avec `--notify`, une notification arrive au premier refus (une seule par blocage pour les deux services, rappel toutes les 3 h), avec le lien vers le site, puis une autre quand ça repart. Ils ne passent jamais la vérification eux-mêmes et ne cherchent pas à la contourner. Arrêt net si `cheat_strikes` passe au-dessus de 0.
+
+`wikimasters_paquets.py` ouvre les paquets normaux comme le bouton du site :
+
+- **la nuit** (21 h → 8 h, heure de Paris, `--nuit 21-8`) : tout ce qui est disponible ;
+- **le jour** : seulement quand le stock est plein (20/20 en premium, 10/10 sinon). Rien n'est perdu de la recharge, et tu gardes des paquets à ouvrir à la main.
+
+Le stock vient de la fonction qu'appelle la page Paquets à son chargement (`sync_profile_packs`), qui dit aussi si le compte est premium. Entre deux passages, le service dort jusqu'au prochain moment utile : la nuit, toutes les 30 à 45 min en premium, avant que le stock ne soit plein ; le jour, jusqu'à l'heure où il le sera. Il fait donc quelques requêtes par heure, pas une toutes les 3 minutes.
+
+```bash
+python wikimasters_paquets.py                                 # passage à blanc : stock, décision, prochain passage
+python wikimasters_paquets.py --apply --once                  # un passage réel
+python wikimasters_paquets.py --apply --auto-refresh --notify # service : boucle sans fin
+```
+
+- Chaque carte tirée est notée dans `packs_log.jsonl`. Avec `--notify`, une UR ou une L part tout de suite sur ntfy / Discord, et le récap de la nuit au premier passage après 8 h.
+- **Récap** à la demande, sans requête vers le site : `python wikimasters_recap.py --depuis 12h` (ou `2j`, ou une date ISO), sur le serveur `ssh -t vps wm-recap`. Nombre de paquets, cartes par rareté, puis les meilleures, par rareté puis prix (≈ moyenne du cache des prix).
+- Le paquet PRO du jour n'est pas ouvert : sa requête d'ouverture n'est pas encore relevée.
+- Le service ne tague rien : la surveillance horaire s'occupe des nouvelles cartes.
+
+### Mise en vente automatique
+
+`wikimasters_vente.py` met en vente les cartes qui ont un **tag de palier** (`Prix 0075+` … `Prix 4800+`), un exemplaire à la fois par carte, aux enchères :
+
+- **prix de départ** : la médiane des ventes récentes de la carte dans sa rareté, relue juste avant (le site en donne 5 au plus). Une vente hors norme ne la déplace pas, contrairement à la moyenne. Sans vente récente dans la rareté : le seuil du palier ;
+- **durée** : 30 min (`--duree`) ;
+- **places** : toutes celles que le site permet (10 en premium, 5 sinon, lu sur le site), moins `--garder-places N` ;
+- **ordre** : tout est essayé une fois avant le moindre deuxième essai ; dans chaque passe, les plus chères d'abord (médiane, en cache 48 h). Deuxième passe au même prix, au plus tôt 2 jours après l'invendu (`--relance-jours`), puis la carte n'est plus proposée. Un exemplaire vendu libère le suivant ;
+- **dernier recours** : les `Tri · jamais vendu`, quand plus aucune carte à palier n'attend, et seulement avec un prix par rareté (`--prix-jamais-vendu SR=150,UR=300,L=600`) ;
+- **jamais en vente** : favoris, shiny, `GUERRE`, cartes en cours d'échange. Les `Animée` se vendent.
+
+```bash
+python wikimasters_vente.py                                   # passage à blanc : places libres, cartes et prix
+python wikimasters_vente.py --apply --once                    # remplit les places libres, puis sortie
+python wikimasters_vente.py --apply --auto-refresh --notify   # service : boucle sans fin
+```
+
+Pendant une pause anti-bot (voir plus haut), les enchères en cours restent suivies, mais rien n'est mis en vente. Le service se réveille juste après la fin de l'enchère la plus proche (30 min au plus), note l'issue de chaque vente (`vente_state.json`, `vente_log.jsonl`) et relit la collection toutes les 3 h (`--relecture`).
+
+**Protections communes aux deux services** : arrêt, avec notification, au moindre avertissement sur le compte (le profil du site porte `cheat_strikes`, un blocage d'activité et la dernière sanction : tout à zéro au 20/12/2026), sur un refus d'ouverture inattendu (un stock vidé entre-temps par une ouverture sur le site finit seulement le passage), une session refusée ou un `403 automation_limit`. Ces arrêts sortent avec le code 4, que systemd ne relance pas. Une erreur passagère (serveur) est relancée 15 min plus tard.
+
 ### Un seul tag par carte
 
 Toutes les cartes ont **au plus un tag**, sauf `GUERRE` (partie Bataille) et `Animée` qui peuvent se superposer à n'importe quel autre. Les autres scripts ne les touchent jamais, et ils ne comptent pas : une carte `Animée` reçoit son thème, son palier ou son `Tri` comme les autres. Ordre de priorité : ton tag posé à la main (thème ou autre), puis le thème automatique (SR, UR et L), puis `Tri · …` et `Prix …`.
@@ -243,6 +310,8 @@ Le dossier `deploy/` contient les unités :
 |---|---|
 | `wikimasters-watch.timer` | lance `wikimasters_watch.py` toutes les heures |
 | `wikimasters-full.timer` | lance le passage complet chaque dimanche à 1 h |
+| `wikimasters-paquets.service` | ouverture automatique des paquets, en continu |
+| `wikimasters-vente.service` | mise en vente automatique, en continu |
 
 ```bash
 sudo mkdir -p /opt/wikimasters && sudo cp -r *.py themes.json requirements.txt deploy /opt/wikimasters/
@@ -250,7 +319,9 @@ sudo python3 -m venv /opt/wikimasters/.venv && sudo /opt/wikimasters/.venv/bin/p
 sudo install -m 600 .env /etc/wikimasters.env    # ajoute WM_DATA_DIR=/var/lib/wikimasters
 sudo cp deploy/wikimasters-* /etc/systemd/system/ && sudo systemctl daemon-reload
 sudo install -m 755 deploy/wm-valeur /usr/local/bin/   # wm-valeur : valeur des cartes à thème
+sudo install -m 755 deploy/wm-recap /usr/local/bin/    # wm-recap : cartes tirées par l'ouverture automatique
 sudo systemctl enable --now wikimasters-watch.timer wikimasters-full.timer
+sudo systemctl enable --now wikimasters-paquets wikimasters-vente   # ouverture et vente automatiques
 journalctl -u wikimasters-watch -f                # suivre les passages
 ```
 
@@ -267,7 +338,8 @@ Chaque passage écrit un CSV dans `exports/` (séparateur `;`, s'ouvre dans Exce
 | `WM_COOKIE et SUPABASE_APIKEY doivent être définis` | `.env` manquant ou vide : voir [Configuration](#configuration). |
 | `401` / `403`, ou `renouvellement refusé` | Session expirée ou coupée : refais les étapes 1, 2 et 4 de la configuration. |
 | `Tag '…' introuvable` | Relance avec `--create-tags`, ou crée le tag dans le jeu. |
-| `429 … trop de requêtes` | Le site limite : attends un peu, ou augmente `--delay` (pause minimale entre deux requêtes d'un script). |
+| `429 … nouvel essai dans N s` | Le site limite : tous les scripts attendent (10, 20, 40, 80, 160 s, ou le `Retry-After` du site s'il est plus long) puis renvoient la même requête. Rien à faire. |
+| `429 … encore après 6 essais` | Le site limite depuis plusieurs minutes : attends un peu, ou augmente `--delay` (pause minimale entre deux requêtes d'un script). |
 | `Erreurs serveur ou réseau … arrêt propre` | Site saturé ou connexion coupée : relance plus tard, le travail déjà fait est gardé. |
 
 ## Fichiers
@@ -281,13 +353,17 @@ Chaque passage écrit un CSV dans `exports/` (séparateur `;`, s'ouvre dans Exce
 | `wikimasters_animated.py` | tag `Animée` des cartes dont l'image est un GIF animé |
 | `wikimasters_themes.py` | tags de thème (Personnalités, Lieux, Médias…) d'après la description des cartes ; ils gagnent sur Tri et Prix |
 | `wikimasters_valeur.py` | relevé et affichage du prix des cartes à thème (aucun tag modifié) |
+| `wikimasters_jeter.py` | discard sur le site des cartes `Tri · discard` (C par défaut), sans retour |
+| `wikimasters_paquets.py` | ouverture automatique des paquets : tout la nuit, au stock plein le jour |
+| `wikimasters_recap.py` | récap des cartes tirées par l'ouverture automatique (aucune requête) |
+| `wikimasters_vente.py` | mise en vente automatique des cartes à palier, les plus chères d'abord |
 | `wikimasters_clean.py` | applique « un seul tag par carte » aux cartes déjà taguées (retire palier et Tri en trop) |
 | `themes.json` | règles de classement par thème, modifiables |
 | `wikimasters_watch.py` | tags des cartes obtenues depuis le dernier passage, avec notifications |
 | `deploy/` | unités systemd pour un serveur |
 | `wikimasters_common.py` | code partagé : connexion, cache des prix, appels au site |
 | `.env` | ta configuration (secrète, non versionnée) |
-| `.wm_session.json`, `.wm_rate`, `price_cache.json`, `value_cache.json`, `valeur.json`, `anim_cache.json`, `watch_state.json`, `no_sales_state.json`, `exports/` | créés par les scripts, non versionnés |
+| `.wm_session.json`, `.wm_rate`, `price_cache.json`, `value_cache.json`, `valeur.json`, `anim_cache.json`, `watch_state.json`, `no_sales_state.json`, `packs_log.jsonl`, `paquets_state.json`, `vente_state.json`, `vente_log.jsonl`, `exports/` | créés par les scripts, non versionnés |
 
 ## Licence
 
