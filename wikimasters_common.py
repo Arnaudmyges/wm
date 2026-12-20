@@ -137,6 +137,54 @@ def rate_limit(min_interval=0.0):
         time.sleep(wait)
 
 
+def rate_pause(seconds):
+    """Repousse le prochain créneau commun d'au moins `seconds` : après un 429, tous les scripts attendent."""
+    with file_lock(DATA_DIR / f"{RATE_FILE}.lock"):
+        path = DATA_DIR / RATE_FILE
+        try:
+            last = float(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            last = 0.0
+        now = time.time()
+        if last > now + 3600:  # date future absurde : ignorée
+            last = 0.0
+        path.write_text(f"{max(last, now + seconds):.3f}", encoding="utf-8")
+
+
+RETRY_429_TRIES = 6  # essais en tout ; attentes 10, 20, 40, 80, 160 s (ou plus si le site le demande)
+RETRY_429_MAX = 300  # attente maximale entre deux essais, en secondes
+
+
+def retry_after(r, attempt):
+    """Secondes à attendre après un 429 : le Retry-After du site s'il est plus long que notre attente."""
+    ours = 10 * 2 ** attempt
+    try:
+        theirs = float(r.headers.get("Retry-After", 0))
+    except ValueError:  # date HTTP : on garde notre attente
+        theirs = 0
+    return min(max(ours, theirs), RETRY_429_MAX)
+
+
+class PoliteSession(requests.Session):
+    """Session qui, sur un 429, attend puis renvoie la même requête au lieu d'arrêter le script.
+
+    Un 429 veut dire que le site n'a pas traité la requête : la renvoyer est sans risque, même pour un POST.
+    Le créneau commun est repoussé pour que les autres scripts ralentissent aussi. Après le dernier essai,
+    le 429 est rendu à l'appelant (_check arrête alors le script)."""
+
+    def request(self, method, url, *args, **kwargs):
+        for attempt in range(RETRY_429_TRIES):
+            r = super().request(method, url, *args, **kwargs)
+            if r.status_code != 429 or attempt == RETRY_429_TRIES - 1:
+                return r
+            wait = retry_after(r, attempt)
+            print(f"429 sur {method} {str(url).split('?')[0]} : nouvel essai dans {wait:.0f} s "
+                  f"({attempt + 1}/{RETRY_429_TRIES - 1})", flush=True)
+            rate_pause(wait)
+            rate_limit()
+        return r
+
+
 def write_csv(rows, prefix):
     """Écrit le rapport d'un passage dans exports/ et renvoie son chemin."""
     EXPORT_DIR.mkdir(exist_ok=True)
@@ -503,13 +551,13 @@ class WikiMasters:
         self.collection_error = None
         self.supabase_url = auth.supabase_url
         self._tags = None
-        self.site = requests.Session()
+        self.site = PoliteSession()
         self.site.headers.update({
             "Cookie": auth.cookie,
             "Accept": "application/json",
             "User-Agent": USER_AGENT,
         })
-        self.supa = requests.Session()
+        self.supa = PoliteSession()
         self.supa.headers.update({
             "apikey": auth.apikey,
             "Authorization": f"Bearer {auth.token}",
@@ -544,7 +592,8 @@ class WikiMasters:
                               f"Vérifie le cookie, SUPABASE_APIKEY et SUPABASE_URL dans .env.")
         if r.status_code == 429:
             retry = r.headers.get("Retry-After", "non précisé")
-            sys.exit(f"429 sur {r.url} : trop de requêtes (Retry-After : {retry}). Arrêt.")
+            sys.exit(f"429 sur {r.url} : trop de requêtes, encore après {RETRY_429_TRIES} essais "
+                     f"(Retry-After : {retry}). Arrêt.")
         return r
 
     def _get_site(self, path, params=None):

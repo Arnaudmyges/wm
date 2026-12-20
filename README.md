@@ -262,7 +262,7 @@ python wikimasters_vente.py --apply --auto-refresh --notify   # service : boucle
 
 Pendant une pause anti-bot (voir plus haut), les enchères en cours restent suivies, mais rien n'est mis en vente. Le service se réveille juste après la fin de l'enchère la plus proche (30 min au plus), note l'issue de chaque vente (`vente_state.json`, `vente_log.jsonl`) et relit la collection toutes les 3 h (`--relecture`).
 
-**Protections communes aux deux services** : arrêt, avec notification, au moindre avertissement sur le compte (le profil du site porte `cheat_strikes`, un blocage d'activité et la dernière sanction : tout à zéro au 20/12/2026), sur un refus d'ouverture inattendu (vérification humaine ?), une session refusée ou un `403 automation_limit`. Ces arrêts sortent avec le code 4, que systemd ne relance pas. Une erreur passagère (serveur, `429`) est relancée 15 min plus tard.
+**Protections communes aux deux services** : arrêt, avec notification, au moindre avertissement sur le compte (le profil du site porte `cheat_strikes`, un blocage d'activité et la dernière sanction : tout à zéro au 20/12/2026), sur un refus d'ouverture inattendu (vérification humaine ?), une session refusée ou un `403 automation_limit`. Ces arrêts sortent avec le code 4, que systemd ne relance pas. Une erreur passagère (serveur) est relancée 15 min plus tard.
 
 ### Un seul tag par carte
 
@@ -338,7 +338,8 @@ Chaque passage écrit un CSV dans `exports/` (séparateur `;`, s'ouvre dans Exce
 | `WM_COOKIE et SUPABASE_APIKEY doivent être définis` | `.env` manquant ou vide : voir [Configuration](#configuration). |
 | `401` / `403`, ou `renouvellement refusé` | Session expirée ou coupée : refais les étapes 1, 2 et 4 de la configuration. |
 | `Tag '…' introuvable` | Relance avec `--create-tags`, ou crée le tag dans le jeu. |
-| `429 … trop de requêtes` | Le site limite : attends un peu, ou augmente `--delay` (pause minimale entre deux requêtes d'un script). |
+| `429 … nouvel essai dans N s` | Le site limite : tous les scripts attendent (10, 20, 40, 80, 160 s, ou le `Retry-After` du site s'il est plus long) puis renvoient la même requête. Rien à faire. |
+| `429 … encore après 6 essais` | Le site limite depuis plusieurs minutes : attends un peu, ou augmente `--delay` (pause minimale entre deux requêtes d'un script). |
 | `Erreurs serveur ou réseau … arrêt propre` | Site saturé ou connexion coupée : relance plus tard, le travail déjà fait est gardé. |
 
 ## Fichiers
