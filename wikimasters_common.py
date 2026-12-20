@@ -473,6 +473,26 @@ class ServerError(Exception):
     """Erreur 5xx, 404 ou réseau : la carte est notée en erreur, sans nouvel essai."""
 
 
+EXIT_HUMAN = 4  # code de sortie d'un arrêt qui attend une action humaine : un service ne le relance pas
+
+
+class HumanNeeded(SystemExit):
+    """Arrêt sur session refusée ou blocage du site : affiche le motif et sort avec le code 4."""
+
+    def __init__(self, message):
+        print(message, file=sys.stderr)
+        super().__init__(EXIT_HUMAN)
+        self.message = message
+
+
+class PackRefused(Exception):
+    """Le site refuse d'ouvrir un paquet (plus de paquet, vérification humaine...)."""
+
+
+class SaleRefused(Exception):
+    """Le site refuse une mise en vente (limite atteinte, carte indisponible...)."""
+
+
 class NotFound(ServerError):
     """404 : la ressource n'existe pas (ex. carte absente du marché), inutile de réessayer."""
 
@@ -510,14 +530,19 @@ class WikiMasters:
     def _check(self, r: requests.Response) -> requests.Response:
         if r.status_code == 403 and "automation_limit" in r.text:
             # blocage anti-automatisation du site, pas un problème de cookie : surtout ne pas insister
-            sys.exit(f"403 automation_limit sur {r.request.method} {r.url}\n"
-                     f"Le site a bloqué les requêtes automatisées : {r.text[:200]!r}\n"
-                     f"Arrêt. Ne relance pas tout de suite.")
+            raise HumanNeeded(f"403 automation_limit sur {r.request.method} {r.url}\n"
+                              f"Le site a bloqué les requêtes automatisées : {r.text[:200]!r}\n"
+                              f"Arrêt. Ne relance pas tout de suite.")
+        if r.status_code == 403 and "human_verification_required" in r.text:
+            # vu le 2026-12-20 sur /api/packs/open après 8 paquets : le site veut un humain, on s'arrête
+            raise HumanNeeded(f"403 sur {r.request.method} {r.url} : le site demande une vérification anti-bot\n"
+                              f"Réponse : {r.text[:200]!r}\n"
+                              f"Fais la vérification toi-même sur le site. Ne relance pas le script pour la contourner.")
         if r.status_code in (401, 403):
             # URL et corps de réponse seulement : aucun en-tête (cookie, apikey, token) n'est affiché
-            sys.exit(f"{r.status_code} sur {r.request.method} {r.url}\n"
-                     f"Réponse : {r.text[:200]!r}\n"
-                     f"Vérifie le cookie, SUPABASE_APIKEY et SUPABASE_URL dans .env.")
+            raise HumanNeeded(f"{r.status_code} sur {r.request.method} {r.url}\n"
+                              f"Réponse : {r.text[:200]!r}\n"
+                              f"Vérifie le cookie, SUPABASE_APIKEY et SUPABASE_URL dans .env.")
         if r.status_code == 429:
             retry = r.headers.get("Retry-After", "non précisé")
             sys.exit(f"429 sur {r.url} : trop de requêtes (Retry-After : {retry}). Arrêt.")
@@ -671,6 +696,70 @@ class WikiMasters:
         if r.status_code in (200, 201, 204):
             return True, r.text[:300]
         return False, f"{r.status_code} {r.text[:200]}"
+
+    def _post_site(self, path, referer, **kw):
+        """POST vers le site ; erreur serveur ou réseau : ServerError (pas de nouvel essai, l'action n'est
+        peut-être pas idempotente). Renvoie la réponse, à juger par l'appelant."""
+        rate_limit(self.delay)
+        url = f"{SITE}{path}"
+        try:
+            resp = self.site.post(url, headers={"Origin": SITE, "Referer": f"{SITE}{referer}"}, timeout=30, **kw)
+        except (requests.Timeout, requests.ConnectionError) as e:
+            raise ServerError(f"{type(e).__name__} sur POST {url}") from e
+        r = self._check(resp)
+        if r.status_code >= 500:
+            raise ServerError(f"{r.status_code} sur POST {url}")
+        return r
+
+    def profile(self):
+        """Profil du compte, recalculé comme au chargement de la page Paquets (RPC sync_profile_packs) :
+        packs_remaining, packs_last_regen_at, is_pro, et les champs de sanction (cheat_strikes,
+        activity_blocked_until, last_sanction_type). La fonction crédite les paquets regagnés depuis le
+        dernier passage, rien d'autre."""
+        return self._supa_call("POST", "rpc/sync_profile_packs", "lisant le profil",
+                               json={"user_id": self.auth.user_id})
+
+    def open_pack(self):
+        """Ouvre un paquet normal, comme le bouton du site : POST sans corps. Renvoie la liste des cartes
+        (champs du catalogue plus user_card_id) ; un refus du site lève PackRefused avec sa réponse."""
+        r = self._post_site("/api/packs/open", "/pulls")
+        if r.status_code != 200:
+            raise PackRefused(f"{r.status_code} {r.text[:300]}")
+        cards = r.json().get("cards")
+        if not isinstance(cards, list):
+            raise ServerError(f"réponse d'ouverture au format inconnu : {r.text[:200]}")
+        return cards
+
+    def my_auctions(self):
+        """Mes ventes : {"selling": en cours, "history": 50 dernières terminées, "max": ventes simultanées
+        permises (10 en premium, 5 sinon)}. Statuts vus : active, settled_sold, settled_unsold, cancelled."""
+        data = self._get_site("/api/marketplace", {"page": 1, "limit": 1, "mine": 1})
+        if not isinstance(data.get("selling"), list) or not data.get("maxConcurrentAuctions"):
+            raise ServerError(f"réponse du marché au format inconnu ({sorted(data)})")
+        return {"selling": data["selling"], "history": data.get("history") or [],
+                "max": int(data["maxConcurrentAuctions"])}
+
+    def create_auction(self, user_card_id, base_amount, minutes):
+        """Met un exemplaire en vente aux enchères. Renvoie l'id de l'enchère ; un refus lève SaleRefused.
+        card_id est bien l'id de l'exemplaire (user_card_id), malgré son nom."""
+        r = self._post_site("/api/marketplace", "/collection", json={
+            "card_id": user_card_id, "base_amount": int(base_amount), "duration_minutes": int(minutes)})
+        if r.status_code not in (200, 201):
+            raise SaleRefused(f"{r.status_code} {r.text[:300]}")
+        auction_id = r.json().get("auction_id")
+        if not auction_id:
+            raise ServerError(f"vente sans auction_id dans la réponse : {r.text[:200]}")
+        return auction_id
+
+    def user_cards_by_ids(self, ids):
+        """Exemplaires possédés parmi ces ids (count > 0), par paquets de 100 ids."""
+        ids, rows = sorted(ids), []
+        for i in range(0, len(ids), 100):
+            rows += self._supa_call("GET", "user_cards", "lisant des cartes", params={
+                "select": "id,card_id,count,starred,is_shiny,snapshot_rarity,snapshot_title",
+                "id": f"in.({','.join(ids[i:i + 100])})", "count": "gt.0",
+            })
+        return rows
 
     def tag_rows(self, tag_ids):
         """[(user_card_id, tag_id)] de toutes les cartes qui portent l'un de ces tags."""
@@ -889,10 +978,18 @@ def parse_sales(data):
         if not rarity or isinstance(price, bool) or not isinstance(price, (int, float)):
             raise ServerError("vente au format inconnu dans la réponse du site")
         prices.setdefault(rarity, []).append(price)
-    summary = {r: {"average": round(sum(p) / len(p)), "sales": len(p)} for r, p in prices.items()}
+    summary = {r: {"average": round(sum(p) / len(p)), "median": median(p), "sales": len(p)}
+               for r, p in prices.items()}
     if len(recent) >= SALES_LIMIT:
         summary["_truncated"] = True
     return summary
+
+
+def median(values):
+    """Médiane arrondie : une vente hors norme ne la déplace pas, contrairement à la moyenne."""
+    v = sorted(values)
+    mid = len(v) // 2
+    return round(v[mid] if len(v) % 2 else (v[mid - 1] + v[mid]) / 2)
 
 
 def sale_status(summary, rarity):
@@ -946,6 +1043,44 @@ def exclusivity(item, wanted_id, managed, free=()):
     if blockers:
         return False, [], blockers
     return wanted_id not in ids, sorted(i for i in ids if i in managed and i != wanted_id), []
+
+
+def account_alert(profile):
+    """Motif d'arrêt si le compte porte un avertissement ou une sanction du site, sinon None.
+    Au 2026-12-20 : cheat_strikes 0, aucune sanction. Un service automatique s'arrête au premier signe."""
+    reasons = []
+    if profile.get("cheat_strikes"):
+        reasons.append(f"cheat_strikes = {profile['cheat_strikes']}")
+    if profile.get("activity_blocked_until"):
+        reasons.append(f"activité bloquée jusqu'au {profile['activity_blocked_until']}")
+    if profile.get("last_sanction_at") or profile.get("last_sanction_type"):
+        reasons.append(f"sanction {profile.get('last_sanction_type')} le {profile.get('last_sanction_at')}")
+    return " ; ".join(reasons) or None
+
+
+def run_service(name, loop, alert=True):
+    """Lance la boucle d'un service et, avec alert, prévient sur ntfy / Discord s'il s'arrête, avec le motif.
+    Code 4 (action humaine attendue) : systemd ne relance pas (RestartPreventExitStatus=4)."""
+    try:
+        loop()
+    except KeyboardInterrupt:
+        print("Interrompu.")
+        sys.exit(130)
+    except HumanNeeded as e:
+        if alert:
+            notify(f"WikiMasters : {name} arrêté", f"{e.message}\nRelance à la main une fois le problème réglé.",
+                   priority=4, tags=["warning"])
+        raise
+    except SystemExit as e:
+        if alert and e.code not in (0, None):
+            notify(f"WikiMasters : {name} arrêté", f"{e.code}\nNouvel essai automatique dans 15 min.",
+                   priority=3, tags=["warning"])
+        raise
+    except Exception as e:
+        if alert:
+            notify(f"WikiMasters : {name} arrêté", f"{type(e).__name__} : {e}\nNouvel essai automatique dans 15 min.",
+                   priority=3, tags=["warning"])
+        raise
 
 
 def connect(delay, auto_refresh):
