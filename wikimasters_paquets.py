@@ -33,7 +33,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from wikimasters_common import (DATA_DIR, AntiBotPause, HumanNeeded, PackRefused, ServerError, account_alert,
+from wikimasters_common import (DATA_DIR, AntiBotPause, HumanNeeded, NoPacksLeft, PackRefused, ServerError, account_alert,
                                 card_name, connect, is_verification, notify, run_service)
 from wikimasters_recap import LOG_FILE, RARITY_ORDER, load_log, recap_text
 
@@ -118,6 +118,10 @@ def open_packs(wm, count, alerts, pause, notify_on):
         opened_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         try:
             cards = wm.open_pack()
+        except NoPacksLeft:
+            # le stock lu au début du passage a été consommé entre-temps (ouverture à la main sur le site)
+            print(f"  plus de paquet en stock après {opened} : ouverts ailleurs entre-temps, fin du passage")
+            break
         except PackRefused as e:
             # le stock annonçait des paquets : refus inattendu (vérification humaine ?) -> on n'insiste pas
             raise HumanNeeded(f"Ouverture refusée par le site après {opened} paquet(s) : {e}")

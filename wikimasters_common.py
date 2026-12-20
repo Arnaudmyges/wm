@@ -537,6 +537,10 @@ class PackRefused(Exception):
     """Le site refuse d'ouvrir un paquet (plus de paquet, vérification humaine...)."""
 
 
+class NoPacksLeft(PackRefused):
+    """Plus aucun paquet en stock : ouverts ailleurs entre-temps (sur le site), rien d'anormal."""
+
+
 class SaleRefused(Exception):
     """Le site refuse une mise en vente (limite atteinte, carte indisponible...)."""
 
@@ -585,6 +589,8 @@ class WikiMasters:
             # vu le 2026-12-20 sur /api/packs/open après 8 paquets : le site veut un humain, on s'arrête
             raise HumanNeeded(f"403 sur {r.request.method} {r.url} : le site demande une vérification anti-bot\n"
                               f"Réponse : {r.text[:200]!r}")
+        if r.status_code == 403 and '"packs_remaining":0' in r.text.replace(" ", ""):
+            return r  # plus de paquet en stock (ouverts entre-temps sur le site) : à l'appelant de juger
         if r.status_code in (401, 403):
             # URL et corps de réponse seulement : aucun en-tête (cookie, apikey, token) n'est affiché
             raise HumanNeeded(f"{r.status_code} sur {r.request.method} {r.url}\n"
@@ -771,6 +777,8 @@ class WikiMasters:
         """Ouvre un paquet normal, comme le bouton du site : POST sans corps. Renvoie la liste des cartes
         (champs du catalogue plus user_card_id) ; un refus du site lève PackRefused avec sa réponse."""
         r = self._post_site("/api/packs/open", "/pulls")
+        if r.status_code == 403 and '"packs_remaining":0' in r.text.replace(" ", ""):
+            raise NoPacksLeft(r.text[:300])
         if r.status_code != 200:
             raise PackRefused(f"{r.status_code} {r.text[:300]}")
         cards = r.json().get("cards")
