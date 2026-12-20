@@ -7,15 +7,16 @@ un exemplaire, aux enchères, pour 30 min (--duree), au prix de départ = média
 carte dans sa rareté, relue juste avant (le site en donne 5 au plus ; sans vente dans la rareté : le seuil
 du palier).
 
-Ordre : tout est essayé une fois avant le moindre deuxième essai (deuxième passe, même prix de départ) ;
-dans chaque passe, médiane décroissante (en cache 48 h). Après deux enchères sans acheteur, la carte n'est plus
+Ordre : tout est essayé une fois avant le moindre deuxième essai (deuxième passe, même prix de départ,
+au plus tôt --relance-jours après l'invendu, 2 par défaut) ; dans chaque passe, médiane décroissante (en cache 48 h). Après deux enchères sans acheteur, la carte n'est plus
 proposée. Un exemplaire vendu libère le suivant (« vends tout »).
 Les "Tri · jamais vendu" (SR, UR, L) passent en dernier recours, quand plus aucune carte à palier n'attend,
 et seulement avec un prix de départ par rareté (--prix-jamais-vendu SR=150,UR=300,L=600).
 
 Jamais mises en vente : favoris, shiny, GUERRE, échanges en cours (les Animée, si).
-Vérification anti-bot demandée par le site (vue le 2026-12-20) : pause d'1 min doublée à chaque refus (2 h au
-plus), les enchères en cours restent suivies, et la vente repart seule dès que le site relâche.
+Vérification anti-bot demandée par le site (vue le 2026-12-20) : pause d'1 min doublée à chaque refus (15 min au
+plus), les enchères en cours restent suivies, et la vente repart seule dès que le site relâche. Avec --notify,
+une notification au premier refus, lien vers le site : y ouvrir un paquet lève le blocage.
 Arrêt, avec notification, au moindre avertissement sur le compte, sur une session refusée ou un blocage
 du site. Suivi des ventes dans vente_state.json, résultats dans vente_log.jsonl.
 
@@ -34,7 +35,7 @@ from zoneinfo import ZoneInfo
 
 from wikimasters_common import (DATA_DIR, DEFAULT_TIERS, AntiBotPause, PriceCache, TAG_GUERRE, TAG_NO_SALES,
                                 HumanNeeded, SaleRefused, ServerError, account_alert, connect, is_verification,
-                                run_service, tier_tag_name)
+                                notify_blocked, notify_resumed, run_service, tier_tag_name)
 
 STATE_FILE = DATA_DIR / "vente_state.json"
 LOG_FILE = DATA_DIR / "vente_log.jsonl"
@@ -58,9 +59,47 @@ def load_state():
         state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         state = {}
-    state.setdefault("cards", {})  # {user_card_id: {"unsold": n, "sold": n}}
+    # suivi par carte du catalogue et rareté (card_key), pas par exemplaire : une carte invendue revient
+    # dans la collection avec un nouvel user_card_id (vu le 2026-12-20 : Ngeri-Ngeri Sedap 4 fois en un jour)
+    state.setdefault("by_card", None)  # {card_key: {"unsold": n, "sold": n, "last_unsold": iso}} ; None : à reconstruire
     state.setdefault("auctions", {})  # enchères en cours lancées par le service
     return state
+
+
+def card_key(card_id, rarity):
+    return f"{card_id}|{rarity or ''}"
+
+
+def tally(entry, status, end_at):
+    if status == "settled_sold":
+        entry["sold"] = entry.get("sold", 0) + 1
+    else:
+        entry["unsold"] = entry.get("unsold", 0) + 1
+        if end_at and end_at > entry.get("last_unsold", ""):
+            entry["last_unsold"] = end_at
+
+
+def rebuild_by_card(state, cards):
+    """Reconstruit le suivi par carte depuis vente_log.jsonl (avant le 2026-12-21, suivi par exemplaire) ;
+    une ligne du journal sans card_id est rattachée par titre et rareté aux cartes de la collection."""
+    by_title = {(c["title"], c["rarity"]): card_key(c["card_id"], c["rarity"]) for c in cards}
+    for info in state["auctions"].values():
+        if "key" not in info and (info.get("title"), info.get("rarity")) in by_title:
+            info["key"] = by_title[(info["title"], info["rarity"])]
+    by_card = {}
+    if LOG_FILE.exists():
+        with open(LOG_FILE, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                key = e.get("key") or by_title.get((e.get("title"), e.get("rarity")))
+                if key:
+                    tally(by_card.setdefault(key, {}), e.get("status"), e.get("end_at") or e.get("checked_at"))
+    state["by_card"] = by_card
+    state.pop("cards", None)
+    return len(by_card)
 
 
 def save_state(state):
@@ -81,11 +120,8 @@ def reconcile(state, market, now):
         if a is None and now < datetime.fromisoformat(info["end_at"]) + LOST_AFTER:
             continue  # pas encore dans l'historique : on attend
         status = a.get("status") if a else "perdue de vue"
-        card = state["cards"].setdefault(info["ucid"], {"unsold": 0, "sold": 0})
-        if status == "settled_sold":
-            card["sold"] += 1
-        else:
-            card["unsold"] += 1
+        if info.get("key"):
+            tally(state["by_card"].setdefault(info["key"], {}), status, info["end_at"])
         final = a.get("final_price") if a else None
         lines.append(f"  {status:<15} {info['rarity']:<2} {info['title']}  départ {info['price']}"
                      + (f", vendue {final}" if final else ""))
@@ -149,13 +185,29 @@ def load_candidates(wm, args):
     return out
 
 
-def queue(candidates, state, busy, prices):
-    """Cartes à tenter, dans l'ordre : passe (essais ratés), puis médiane décroissante ; les jamais vendues
-    en dernier recours seulement."""
-    def unsold(c):
-        return state["cards"].get(c["id"], {}).get("unsold", 0)
+def tried(state, c):
+    """Essais déjà faits pour cette carte (tous exemplaires) : {"unsold", "sold", "last_unsold"}."""
+    return state["by_card"].get(card_key(c["card_id"], c["rarity"]), {})
 
-    ready = [c for c in candidates if c["id"] not in busy and c["count"] > 0 and unsold(c) < MAX_TRIES]
+
+def resting(state, c, now, days):
+    """Fin du repos d'une carte invendue avant sa passe suivante, ou None si elle peut repartir."""
+    last = tried(state, c).get("last_unsold")
+    if not last:
+        return None
+    until = datetime.fromisoformat(last) + timedelta(days=days)
+    return until if now < until else None
+
+
+def queue(candidates, state, busy, prices, now, days):
+    """Cartes à tenter, dans l'ordre : passe (essais ratés), puis médiane décroissante ; les jamais vendues
+    en dernier recours seulement. Une carte invendue attend `days` jours avant sa passe suivante."""
+    def unsold(c):
+        return tried(state, c).get("unsold", 0)
+
+    ready = [c for c in candidates if c["id"] not in busy and card_key(c["card_id"], c["rarity"]) not in busy
+             and c["count"] > 0 and unsold(c) < MAX_TRIES
+             and not resting(state, c, now, days)]
     tiered = [c for c in ready if not c["no_sales"]]
     if not tiered:  # dernier recours : plus aucune carte à palier n'attend
         tiered = [c for c in ready if c["no_sales"] and c["rarity"] in prices]
@@ -188,22 +240,33 @@ def one_pass(wm, args, state, cache):
             raise
         minutes, _ = pause.refused()
         print(f"[{now.astimezone(PARIS):%H:%M}] vérification anti-bot demandée sur le marché : pause de {minutes:.0f} min")
+        if args.notify:  # une seule notification par blocage, tous services confondus (notify_blocked)
+            notify_blocked("Mise en vente")
         return pause.until() + timedelta(seconds=random.uniform(10, 60))
+    if cache.get("at") is None or now - cache["at"] > timedelta(hours=args.relecture):
+        cache["cards"], cache["at"] = load_candidates(wm, args), now
+    if state["by_card"] is None:
+        print(f"  suivi par carte reconstruit depuis {LOG_FILE.name} : {rebuild_by_card(state, cache['cards'])} carte(s)")
     for line in reconcile(state, market, now):
         print(line)
     save_state(state)
-
-    if cache.get("at") is None or now - cache["at"] > timedelta(hours=args.relecture):
-        cache["cards"], cache["at"] = load_candidates(wm, args), now
-    busy = {a.get("card_id") for a in market["selling"]} | {i["ucid"] for i in state["auctions"].values()}
+    # exemplaires en vente, et cartes déjà en vente (un exemplaire à la fois par carte)
+    busy = ({a.get("card_id") for a in market["selling"]} | {i["ucid"] for i in state["auctions"].values()}
+            | {i["key"] for i in state["auctions"].values() if i.get("key")})
     free = market["max"] - len(market["selling"]) - args.garder_places
     paused = pause.waiting(now)
     if paused:  # les enchères en cours sont suivies, mais rien n'est mis en vente avant la fin de la pause
         print(f"  pause anti-bot jusqu'à {paused.astimezone(PARIS):%H:%M} : aucune mise en vente d'ici là")
         free = 0
-    todo = queue(cache["cards"], state, busy, args.prix_jamais_vendu)
+    todo = queue(cache["cards"], state, busy, args.prix_jamais_vendu, now, args.relance_jours)
+    rest = [r for c in cache["cards"] if c["id"] not in busy and card_key(c["card_id"], c["rarity"]) not in busy
+            and c["count"] > 0
+            and tried(state, c).get("unsold", 0) < MAX_TRIES
+            and (r := resting(state, c, now, args.relance_jours))]
     print(f"[{now.astimezone(PARIS):%H:%M}] ventes en cours {len(market['selling'])}/{market['max']}, "
-          f"{max(free, 0)} place(s) libre(s), {len(todo)} carte(s) en attente")
+          f"{max(free, 0)} place(s) libre(s), {len(todo)} carte(s) en attente"
+          + (f", {len(rest)} au repos avant leur seconde passe (prochaine le {min(rest).astimezone(PARIS):%d/%m à %H:%M})"
+             if rest else ""))
 
     refused = 0
     for c in todo[:max(free, 0)]:
@@ -225,10 +288,13 @@ def one_pass(wm, args, state, cache):
                 raise
             minutes, _ = pause.refused()
             print(f"  vérification anti-bot demandée : pause de {minutes:.0f} min, rien n'est mis en vente d'ici là")
+            if args.notify:
+                notify_blocked("Mise en vente")
             break
         except SaleRefused as e:
             print(f"  refusée : {label} -> {e}")
-            state["cards"].setdefault(c["id"], {"unsold": 0, "sold": 0})["unsold"] += 1
+            tally(state["by_card"].setdefault(card_key(c["card_id"], c["rarity"]), {}), "refused",
+                  datetime.now(timezone.utc).isoformat(timespec="seconds"))
             refused += 1
             if refused >= 3:
                 print("  3 refus : passage interrompu")
@@ -240,16 +306,19 @@ def one_pass(wm, args, state, cache):
         refused = 0
         if pause.accepted():
             print("  mise en vente acceptée de nouveau : fin de la pause anti-bot")
+            if args.notify:
+                notify_resumed("Mise en vente")
         c["count"] -= 1
         state["auctions"][auction_id] = {
-            "ucid": c["id"], "title": c["title"], "rarity": c["rarity"], "price": price,
+            "ucid": c["id"], "key": card_key(c["card_id"], c["rarity"]), "title": c["title"],
+            "rarity": c["rarity"], "price": price,
             "listed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "end_at": (datetime.now(timezone.utc) + timedelta(minutes=args.duree)).isoformat(timespec="seconds"),
         }
         save_state(state)
         print(f"  en vente : {label}")
     if args.apply and not todo and free > 0 and not pause.until():
-        print("  rien à vendre pour l'instant (tout a été essayé deux fois, ou aucune carte à palier)")
+        print("  rien à vendre pour l'instant (tout a été essayé deux fois, au repos, ou aucune carte à palier)")
 
     # prochain passage : juste après la fin de la plus proche enchère, au plus tard dans 30 min
     ends = [datetime.fromisoformat(a["end_at"]) for a in market["selling"] if a.get("end_at")]
@@ -276,10 +345,13 @@ def main():
                          "sans lui, elles ne sont jamais mises en vente")
     ap.add_argument("--garder-places", type=int, default=0, help="places de vente laissées libres pour toi")
     ap.add_argument("--relecture", type=float, default=3, help="relit la collection toutes les N heures (défaut 3)")
-    ap.add_argument("--notify", action="store_true", help="prévient sur ntfy / Discord si le service s'arrête")
+    ap.add_argument("--relance-jours", type=float, default=2,
+                    help="jours d'attente d'une carte invendue avant sa seconde passe (défaut 2)")
+    ap.add_argument("--notify", action="store_true",
+                    help="prévient sur ntfy / Discord si le service s'arrête ou si le site demande sa vérification")
     ap.add_argument("--pause-verif", type=float, default=1,
                     help="pause en minutes après une demande de vérification anti-bot, doublée à chaque refus "
-                         "(défaut 1, 2 h au plus)")
+                         "(défaut 1, 15 min au plus)")
     ap.add_argument("--delay", type=float, default=2.0, help="pause minimale entre requêtes, en secondes")
     ap.add_argument("--auto-refresh", action="store_true", help="renouvelle le token avant expiration")
     args = ap.parse_args()

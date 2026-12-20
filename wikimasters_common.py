@@ -982,9 +982,10 @@ def fit_lines(text, limit, size=len):
     return text[:max(0, limit - 1)] + "…"  # une seule ligne trop longue (ne passe que par Discord, en caractères)
 
 
-def notify(title, body, priority=3, tags=()):
+def notify(title, body, priority=3, tags=(), click=None):
     """Envoie un message à ntfy et/ou Discord selon .env ; une erreur d'envoi est affichée, jamais levée.
-    Un résumé trop long est coupé au bout d'une ligne entière : mettre les lignes importantes en tête."""
+    Un résumé trop long est coupé au bout d'une ligne entière : mettre les lignes importantes en tête.
+    click : lien ouvert en touchant la notification ntfy (ajouté en fin de message sur Discord)."""
     server, topic = os.environ.get("NTFY_SERVER"), os.environ.get("NTFY_TOPIC")
     if server and topic:
         headers = {"User-Agent": USER_AGENT}
@@ -995,7 +996,7 @@ def notify(title, body, priority=3, tags=()):
             r = requests.post(server.rstrip("/"), json={
                 "topic": topic, "title": title,
                 "message": fit_lines(body, NTFY_MAX_BYTES, lambda s: len(s.encode("utf-8"))),
-                "priority": priority, "tags": list(tags),
+                "priority": priority, "tags": list(tags), **({"click": click} if click else {}),
             }, headers=headers, timeout=20)
             if r.status_code >= 300:
                 print(f"ntfy : {r.status_code} {r.text[:200]!r}")
@@ -1003,7 +1004,7 @@ def notify(title, body, priority=3, tags=()):
             print(f"ntfy injoignable : {type(e).__name__}")
     webhook = os.environ.get("DISCORD_WEBHOOK_URL")
     if webhook:
-        content = fit_lines(f"**{title}**\n{body}", DISCORD_MAX_CHARS)
+        content = fit_lines(f"**{title}**\n{body}" + (f"\n{click}" if click else ""), DISCORD_MAX_CHARS)
         try:
             r = requests.post(webhook, json={"content": content, "allowed_mentions": {"parse": []}},
                               headers={"User-Agent": USER_AGENT}, timeout=20)
@@ -1114,7 +1115,55 @@ def account_alert(profile):
     return " ; ".join(reasons) or None
 
 
-PAUSE_MAX_MINUTES = 120  # plafond de la pause anti-bot : un essai toutes les 2 h au plus
+PAUSE_MAX_MINUTES = 15  # plafond de la pause anti-bot : reprise au plus 15 min après un passage sur le site
+VERIF_FILE = ".wm_verif"  # blocage anti-bot en cours, partagé par les services : une notification par blocage
+VERIF_REMIND = timedelta(hours=3)  # rappel si le blocage dure
+VERIF_LINK = f"{SITE}/pulls"
+
+
+def _verif_state(update):
+    """Lit et modifie, sous verrou, l'état partagé du blocage ({"blocked_at": iso} ou {}). update(d) -> envoyer ?"""
+    with file_lock(DATA_DIR / f"{VERIF_FILE}.lock"):
+        path = DATA_DIR / VERIF_FILE
+        try:
+            d = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            d = {}
+        send = update(d)
+        path.write_text(json.dumps(d), encoding="utf-8")
+    return send
+
+
+def notify_blocked(what):
+    """Prévient (une fois par blocage, tous services confondus, rappel toutes les 3 h) que le site demande sa
+    vérification anti-bot : ouvrir un paquet sur le site la lève, le service reprend seul ensuite."""
+    now = datetime.now(timezone.utc)
+
+    def update(d):
+        last = d.get("notified_at")
+        if last and now - datetime.fromisoformat(last) < VERIF_REMIND:
+            return False
+        d.setdefault("blocked_at", now.isoformat(timespec="seconds"))
+        d["notified_at"] = now.isoformat(timespec="seconds")
+        return True
+
+    if _verif_state(update):
+        notify("WikiMasters : vérification anti-bot demandée",
+               f"{what} en pause. Ouvre un paquet sur le site pour lever le blocage : "
+               f"le service reprend seul dans les {PAUSE_MAX_MINUTES} min.",
+               priority=4, tags=["robot"], click=VERIF_LINK)
+
+
+def notify_resumed(what):
+    """Prévient que le site accepte de nouveau, si un blocage avait été notifié (une seule fois)."""
+    def update(d):
+        sent = "notified_at" in d
+        d.clear()
+        return sent
+
+    if _verif_state(update):
+        notify("WikiMasters : reparti", f"{what} : le site accepte de nouveau, le service a repris.",
+               priority=2, tags=["white_check_mark"])
 
 
 def is_verification(exc):
@@ -1144,13 +1193,13 @@ class AntiBotPause:
         return until if until and now < until else None
 
     def refused(self):
-        """Note un refus ; renvoie (minutes de pause, vrai si la pause vient d'atteindre son plafond)."""
+        """Note un refus ; renvoie (minutes de pause, vrai si c'est le premier refus de ce blocage pour ce service)."""
         retries = self.state.get("verification_retries", -1) + 1 if "verification_asked_at" in self.state else 0
         self.state["verification_asked_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
         self.state["verification_retries"] = retries
         self.save(self.state)
         minutes = self.minutes()
-        return minutes, minutes >= PAUSE_MAX_MINUTES > self.base * 2 ** (retries - 1)
+        return minutes, retries == 0
 
     def accepted(self):
         """Le site accepte de nouveau : fin de la pause. Vrai s'il y en avait une."""

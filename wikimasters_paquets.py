@@ -15,8 +15,8 @@ une L tirée part tout de suite sur ntfy / Discord, et le récap de la nuit au p
 
 Vérification anti-bot demandée par le site (un test de temps en temps, qui arrive aussi à la main et passe en
 attendant ; vu après 8 paquets le 2026-12-20) : pause d'1 min (--pause-verif), puis un seul nouvel essai ;
-la pause double à chaque refus (2 h au plus) et le service repart seul dès que le site relâche, sans que tu aies
-rien à faire (notification pour info si c'est encore bloqué après près de 2 h).
+la pause double à chaque refus (15 min au plus). Avec --notify, une notification au premier refus, lien vers
+le site : y ouvrir un paquet lève le blocage, et le service repart seul dans les 15 min (notification « reparti »).
 Arrêt, avec notification, au moindre avertissement sur le compte (cheat_strikes, sanction, blocage), sur un
 autre refus d'ouverture, une session refusée ou un blocage du site.
 
@@ -34,7 +34,8 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from wikimasters_common import (DATA_DIR, AntiBotPause, HumanNeeded, NoPacksLeft, PackRefused, ServerError, account_alert,
-                                card_name, connect, is_verification, notify, run_service)
+                                card_name, connect, is_verification, notify, notify_blocked,
+                                notify_resumed, run_service)
 from wikimasters_recap import LOG_FILE, RARITY_ORDER, load_log, recap_text
 
 PARIS = ZoneInfo("Europe/Paris")
@@ -128,12 +129,10 @@ def open_packs(wm, count, alerts, pause, notify_on):
         except HumanNeeded as e:
             if not is_verification(e):
                 raise
-            minutes, capped = pause.refused()
+            minutes, _ = pause.refused()
             print(f"  vérification anti-bot demandée après {opened} paquet(s) : pause de {minutes:.0f} min")
-            if notify_on and capped:  # pour info : rien à faire, le service continue seul
-                notify("WikiMasters : ouverture bloquée depuis ~2 h",
-                       "Le site demande toujours sa vérification anti-bot. Le service réessaie seul toutes les 2 h.",
-                       priority=2, tags=["robot"])
+            if notify_on:  # une seule notification par blocage, tous services confondus (notify_blocked)
+                notify_blocked("Ouverture des paquets")
             break
         except ServerError as e:
             print(f"  erreur serveur ({e}) : passage interrompu, nouvel essai au prochain")
@@ -141,6 +140,8 @@ def open_packs(wm, count, alerts, pause, notify_on):
         opened += 1
         if pause.accepted():
             print("  ouverture acceptée de nouveau : fin de la pause anti-bot")
+            if notify_on:
+                notify_resumed("Ouverture des paquets")
         log_cards(cards, opened_at)
         rarities = sorted((c.get("rarity") or "?" for c in cards),
                           key=lambda r: RARITY_ORDER.index(r) if r in RARITY_ORDER else 99)
@@ -206,7 +207,7 @@ def main():
     ap.add_argument("--notify", action="store_true", help="UR / L tirées et récap de la nuit sur ntfy / Discord")
     ap.add_argument("--pause-verif", type=float, default=1,
                     help="pause en minutes après une demande de vérification anti-bot, doublée à chaque refus "
-                         "(défaut 1, 2 h au plus)")
+                         "(défaut 1, 15 min au plus)")
     ap.add_argument("--delay", type=float, default=2.0, help="pause minimale entre requêtes, en secondes")
     ap.add_argument("--auto-refresh", action="store_true", help="renouvelle le token avant expiration")
     args = ap.parse_args()

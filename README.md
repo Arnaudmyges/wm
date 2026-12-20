@@ -223,7 +223,7 @@ journalctl -u wm-jeter -f                                 # suivre ; ajouter --a
 
 ### Ouverture automatique des paquets
 
-> **Vérification anti-bot.** Le site la demande de temps en temps, pour tout le compte : ouverture de paquets et mise en vente (vue pour la première fois le 20/12/2026, `403 human_verification_required`). Les deux services font alors une pause d'1 min (`--pause-verif`), puis un seul nouvel essai. La pause double à chaque refus : 1, 2, 4, 8 min… jusqu'à 2 h au plus. Ils repartent seuls dès que le site accepte de nouveau, sans que tu aies rien à faire. Ils ne passent jamais la vérification eux-mêmes et ne cherchent pas à la contourner. Arrêt net si `cheat_strikes` passe au-dessus de 0.
+> **Vérification anti-bot.** Le site la demande de temps en temps, pour tout le compte : ouverture de paquets et mise en vente (vue pour la première fois le 20/12/2026, `403 human_verification_required`). Les deux services font alors une pause d'1 min (`--pause-verif`), puis un seul nouvel essai. La pause double à chaque refus : 1, 2, 4, 8 min, puis 15 min au plus. Le blocage se lève quand tu ouvres un paquet sur le site, sans test visible le plus souvent ; les services repartent alors seuls dans les 15 min. Avec `--notify`, une notification arrive au premier refus (une seule par blocage pour les deux services, rappel toutes les 3 h), avec le lien vers le site, puis une autre quand ça repart. Ils ne passent jamais la vérification eux-mêmes et ne cherchent pas à la contourner. Arrêt net si `cheat_strikes` passe au-dessus de 0.
 
 `wikimasters_paquets.py` ouvre les paquets normaux comme le bouton du site :
 
@@ -250,7 +250,7 @@ python wikimasters_paquets.py --apply --auto-refresh --notify # service : boucle
 - **prix de départ** : la médiane des ventes récentes de la carte dans sa rareté, relue juste avant (le site en donne 5 au plus). Une vente hors norme ne la déplace pas, contrairement à la moyenne. Sans vente récente dans la rareté : le seuil du palier ;
 - **durée** : 30 min (`--duree`) ;
 - **places** : toutes celles que le site permet (10 en premium, 5 sinon, lu sur le site), moins `--garder-places N` ;
-- **ordre** : tout est essayé une fois avant le moindre deuxième essai ; dans chaque passe, les plus chères d'abord (médiane, en cache 48 h). Deuxième passe au même prix, puis la carte n'est plus proposée. Un exemplaire vendu libère le suivant ;
+- **ordre** : tout est essayé une fois avant le moindre deuxième essai ; dans chaque passe, les plus chères d'abord (médiane, en cache 48 h). Deuxième passe au même prix, au plus tôt 2 jours après l'invendu (`--relance-jours`), puis la carte n'est plus proposée. Un exemplaire vendu libère le suivant ;
 - **dernier recours** : les `Tri · jamais vendu`, quand plus aucune carte à palier n'attend, et seulement avec un prix par rareté (`--prix-jamais-vendu SR=150,UR=300,L=600`) ;
 - **jamais en vente** : favoris, shiny, `GUERRE`, cartes en cours d'échange. Les `Animée` se vendent.
 
@@ -262,7 +262,7 @@ python wikimasters_vente.py --apply --auto-refresh --notify   # service : boucle
 
 Pendant une pause anti-bot (voir plus haut), les enchères en cours restent suivies, mais rien n'est mis en vente. Le service se réveille juste après la fin de l'enchère la plus proche (30 min au plus), note l'issue de chaque vente (`vente_state.json`, `vente_log.jsonl`) et relit la collection toutes les 3 h (`--relecture`).
 
-**Protections communes aux deux services** : arrêt, avec notification, au moindre avertissement sur le compte (le profil du site porte `cheat_strikes`, un blocage d'activité et la dernière sanction : tout à zéro au 20/12/2026), sur un refus d'ouverture inattendu (vérification humaine ?), une session refusée ou un `403 automation_limit`. Ces arrêts sortent avec le code 4, que systemd ne relance pas. Une erreur passagère (serveur) est relancée 15 min plus tard.
+**Protections communes aux deux services** : arrêt, avec notification, au moindre avertissement sur le compte (le profil du site porte `cheat_strikes`, un blocage d'activité et la dernière sanction : tout à zéro au 20/12/2026), sur un refus d'ouverture inattendu (un stock vidé entre-temps par une ouverture sur le site finit seulement le passage), une session refusée ou un `403 automation_limit`. Ces arrêts sortent avec le code 4, que systemd ne relance pas. Une erreur passagère (serveur) est relancée 15 min plus tard.
 
 ### Un seul tag par carte
 
